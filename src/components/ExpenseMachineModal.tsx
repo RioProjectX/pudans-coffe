@@ -18,6 +18,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Droplets,
+  Search,
 } from 'lucide-react';
 
 interface ExpenseMachineModalProps {
@@ -115,6 +116,16 @@ export default function ExpenseMachineModal({
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonthStr);
   const [selectedBelanjaDate, setSelectedBelanjaDate] = useState<string>(getTodayStr);
   const [showBelanjaDetail, setShowBelanjaDetail] = useState<boolean>(false);
+  const [detailSearchDraft, setDetailSearchDraft] = useState<string>('');
+  const [detailSearchQuery, setDetailSearchQuery] = useState<string>('');
+  const [detailTypeFilter, setDetailTypeFilter] = useState<'ALL' | ExpenseCategory>('ALL');
+  const [detailScope, setDetailScope] = useState<'DATE' | 'ALL_DATES'>('DATE');
+
+  // Always-visible bottom history search & per-jenis table states
+  const [historySearchDraft, setHistorySearchDraft] = useState<string>('');
+  const [historySearchQuery, setHistorySearchQuery] = useState<string>('');
+  const [historyTypeFilter, setHistoryTypeFilter] = useState<'ALL' | ExpenseCategory>('ALL');
+  const [historyScope, setHistoryScope] = useState<'MONTH' | 'ALL'>('MONTH');
 
   const [category, setCategory] = useState<ExpenseCategory>('BELANJA');
   const [amount, setAmount] = useState<string>('');
@@ -251,6 +262,283 @@ export default function ExpenseMachineModal({
       recentDates,
     };
   }, [expenses, selectedBelanjaDate]);
+
+  // Grouped per-jenis tables with search & scope filtering for the expandable detail panel
+  const detailTablesData = useMemo(() => {
+    const query = detailSearchQuery.trim().toLowerCase();
+
+    const tableMetaMap: Record<
+      ExpenseCategory,
+      {
+        tableTitle: string;
+        nameColLabel: string;
+        noteColLabel: string;
+        headerBg: string;
+        borderClass: string;
+        accentText: string;
+      }
+    > = {
+      BELANJA: {
+        tableTitle: 'Tabel Belanja',
+        nameColLabel: 'Nama Barang / Keperluan',
+        noteColLabel: 'Qty / Ket.',
+        headerBg: 'bg-amber-50/90',
+        borderClass: 'border-amber-200',
+        accentText: 'text-amber-800',
+      },
+      GAJI_KARYAWAN: {
+        tableTitle: 'Tabel Gaji Karyawan',
+        nameColLabel: 'Nama Karyawan',
+        noteColLabel: 'Posisi / Shift',
+        headerBg: 'bg-sky-50/90',
+        borderClass: 'border-sky-200',
+        accentText: 'text-sky-800',
+      },
+      TOKEN_LISTRIK: {
+        tableTitle: 'Tabel Token Listrik',
+        nameColLabel: 'Keterangan Token',
+        noteColLabel: 'Jenis',
+        headerBg: 'bg-yellow-50/90',
+        borderClass: 'border-yellow-200',
+        accentText: 'text-yellow-800',
+      },
+      TAGIHAN_WIFI: {
+        tableTitle: 'Tabel WiFi',
+        nameColLabel: 'Keterangan WiFi',
+        noteColLabel: 'Jenis',
+        headerBg: 'bg-indigo-50/90',
+        borderClass: 'border-indigo-200',
+        accentText: 'text-indigo-800',
+      },
+      TAGIHAN_PDAM: {
+        tableTitle: 'Tabel Air (PDAM)',
+        nameColLabel: 'Keterangan Air / PDAM',
+        noteColLabel: 'Jenis',
+        headerBg: 'bg-cyan-50/90',
+        borderClass: 'border-cyan-200',
+        accentText: 'text-cyan-800',
+      },
+    };
+
+    const buildRowsForScope = (scope: 'DATE' | 'ALL_DATES') => {
+      return EXPENSE_CATEGORIES.map((catMeta) => {
+        const filteredExpenses = expenses.filter(
+          (e) =>
+            e.category === catMeta.value &&
+            (scope === 'ALL_DATES' || e.date === selectedBelanjaDate)
+        );
+
+        const rows: {
+          rowKey: string;
+          date: string;
+          name: string;
+          note: string;
+          amount: number;
+        }[] = [];
+
+        filteredExpenses.forEach((exp) => {
+          if (exp.items && exp.items.length > 0) {
+            exp.items.forEach((item, idx) => {
+              rows.push({
+                rowKey: `${exp.id}-${idx}`,
+                date: exp.date,
+                name: item.name,
+                note: item.qty || exp.description || '-',
+                amount: item.amount,
+              });
+            });
+          } else {
+            rows.push({
+              rowKey: exp.id,
+              date: exp.date,
+              name: exp.description || catMeta.label,
+              note: catMeta.label,
+              amount: exp.amount,
+            });
+          }
+        });
+
+        const matchedRows = query
+          ? rows.filter(
+              (r) =>
+                r.name.toLowerCase().includes(query) ||
+                r.note.toLowerCase().includes(query) ||
+                r.date.includes(query) ||
+                formatDateIndo(r.date).toLowerCase().includes(query)
+            )
+          : rows;
+
+        const subtotal = matchedRows.reduce((sum, r) => sum + r.amount, 0);
+
+        return {
+          category: catMeta.value,
+          label: catMeta.label,
+          icon: catMeta.icon,
+          badgeClass: catMeta.badgeClass,
+          ...tableMetaMap[catMeta.value],
+          rows: matchedRows,
+          subtotal,
+        };
+      });
+    };
+
+    const tables = buildRowsForScope(detailScope);
+    const totalRowsCount = tables.reduce((sum, t) => sum + t.rows.length, 0);
+    const grandTotal = tables.reduce((sum, t) => sum + t.subtotal, 0);
+
+    const allDatesMatchCount =
+      detailScope === 'DATE' && query
+        ? buildRowsForScope('ALL_DATES').reduce((sum, t) => sum + t.rows.length, 0)
+        : 0;
+
+    return {
+      tables,
+      totalRowsCount,
+      grandTotal,
+      allDatesMatchCount,
+    };
+  }, [expenses, selectedBelanjaDate, detailScope, detailSearchQuery]);
+
+  // Always-visible bottom per-jenis tables with search & month/all-time filtering
+  const historyTablesData = useMemo(() => {
+    const query = historySearchQuery.trim().toLowerCase();
+
+    const tableMetaMap: Record<
+      ExpenseCategory,
+      {
+        tableTitle: string;
+        nameColLabel: string;
+        noteColLabel: string;
+        headerBg: string;
+        borderClass: string;
+        accentText: string;
+      }
+    > = {
+      BELANJA: {
+        tableTitle: 'Tabel Belanja',
+        nameColLabel: 'Nama Barang / Keperluan',
+        noteColLabel: 'Qty / Ket.',
+        headerBg: 'bg-amber-50/90',
+        borderClass: 'border-amber-200',
+        accentText: 'text-amber-800',
+      },
+      GAJI_KARYAWAN: {
+        tableTitle: 'Tabel Gaji Karyawan',
+        nameColLabel: 'Nama Karyawan',
+        noteColLabel: 'Posisi / Shift',
+        headerBg: 'bg-sky-50/90',
+        borderClass: 'border-sky-200',
+        accentText: 'text-sky-800',
+      },
+      TOKEN_LISTRIK: {
+        tableTitle: 'Tabel Token Listrik',
+        nameColLabel: 'Keterangan Token',
+        noteColLabel: 'Jenis',
+        headerBg: 'bg-yellow-50/90',
+        borderClass: 'border-yellow-200',
+        accentText: 'text-yellow-800',
+      },
+      TAGIHAN_WIFI: {
+        tableTitle: 'Tabel WiFi',
+        nameColLabel: 'Keterangan WiFi',
+        noteColLabel: 'Jenis',
+        headerBg: 'bg-indigo-50/90',
+        borderClass: 'border-indigo-200',
+        accentText: 'text-indigo-800',
+      },
+      TAGIHAN_PDAM: {
+        tableTitle: 'Tabel Air (PDAM)',
+        nameColLabel: 'Keterangan Air / PDAM',
+        noteColLabel: 'Jenis',
+        headerBg: 'bg-cyan-50/90',
+        borderClass: 'border-cyan-200',
+        accentText: 'text-cyan-800',
+      },
+    };
+
+    const buildRows = (scope: 'MONTH' | 'ALL') => {
+      return EXPENSE_CATEGORIES.map((catMeta) => {
+        const scopedExpenses = expenses.filter(
+          (e) =>
+            e.category === catMeta.value &&
+            (scope === 'ALL' || e.date.startsWith(selectedMonth))
+        );
+
+        const rows: {
+          rowKey: string;
+          expenseId: string;
+          date: string;
+          name: string;
+          note: string;
+          amount: number;
+          entryAmount: number;
+        }[] = [];
+
+        scopedExpenses.forEach((exp) => {
+          if (exp.items && exp.items.length > 0) {
+            exp.items.forEach((item, idx) => {
+              rows.push({
+                rowKey: `${exp.id}-${idx}`,
+                expenseId: exp.id,
+                date: exp.date,
+                name: item.name,
+                note: item.qty || exp.description || '-',
+                amount: item.amount,
+                entryAmount: exp.amount,
+              });
+            });
+          } else {
+            rows.push({
+              rowKey: exp.id,
+              expenseId: exp.id,
+              date: exp.date,
+              name: exp.description || catMeta.label,
+              note: catMeta.label,
+              amount: exp.amount,
+              entryAmount: exp.amount,
+            });
+          }
+        });
+
+        const matchedRows = query
+          ? rows.filter(
+              (r) =>
+                r.name.toLowerCase().includes(query) ||
+                r.note.toLowerCase().includes(query) ||
+                r.date.includes(query) ||
+                formatDateIndo(r.date).toLowerCase().includes(query)
+            )
+          : rows;
+
+        const subtotal = matchedRows.reduce((sum, r) => sum + r.amount, 0);
+
+        return {
+          category: catMeta.value,
+          label: catMeta.label,
+          icon: catMeta.icon,
+          badgeClass: catMeta.badgeClass,
+          ...tableMetaMap[catMeta.value],
+          rows: matchedRows,
+          subtotal,
+        };
+      });
+    };
+
+    const tables = buildRows(historyScope);
+    const totalRowsCount = tables.reduce((sum, t) => sum + t.rows.length, 0);
+    const grandTotal = tables.reduce((sum, t) => sum + t.subtotal, 0);
+    const allScopeMatchCount =
+      historyScope === 'MONTH' && query
+        ? buildRows('ALL').reduce((sum, t) => sum + t.rows.length, 0)
+        : 0;
+
+    return {
+      tables,
+      totalRowsCount,
+      grandTotal,
+      allScopeMatchCount,
+    };
+  }, [expenses, selectedMonth, historyScope, historySearchQuery]);
 
   if (!isOpen) return null;
 
@@ -474,7 +762,18 @@ export default function ExpenseMachineModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 self-end sm:self-auto">
+          <div className="flex items-center gap-2 self-end sm:self-auto">
+            <button
+              type="button"
+              onClick={() => {
+                const el = document.getElementById('expense-tables-section');
+                el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="inline-flex items-center gap-1.5 bg-[#D4A373] hover:bg-[#C29262] text-white px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer shadow-xs"
+            >
+              <Search size={14} />
+              <span>Cari &amp; Tabel</span>
+            </button>
             <div className="flex items-center gap-2 bg-black/25 px-3 py-2 rounded-xl border border-white/10">
               <Calendar size={14} className="text-[#D4A373]" />
               <input
@@ -658,7 +957,7 @@ export default function ExpenseMachineModal({
               </div>
             </div>
 
-            {/* Expandable Daily Shopping History Inspector */}
+            {/* Expandable Per-Category & Searchable Expense Detail Inspector */}
             {showBelanjaDetail && (
               <div className="bg-white rounded-2xl border border-amber-200 shadow-sm p-4 sm:p-5 space-y-4 animate-fade-in">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 pb-3">
@@ -667,20 +966,28 @@ export default function ExpenseMachineModal({
                       <ShoppingBag size={17} />
                     </div>
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="font-serif text-sm sm:text-base font-bold text-[#3C2A21]">
-                          Rincian Belanja — {formatDateIndo(selectedBelanjaDate)}
+                          {detailScope === 'DATE'
+                            ? `Rincian Pengeluaran — ${formatDateIndo(selectedBelanjaDate)}`
+                            : 'Cari & Rincian Pengeluaran — Semua Tanggal'}
                         </h4>
-                        {isViewingTodayBelanja && (
+                        {detailScope === 'DATE' && isViewingTodayBelanja && (
                           <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
                             Hari Ini
                           </span>
                         )}
                       </div>
                       <p className="text-xs text-stone-500">
-                        Total belanja tanggal ini:{' '}
+                        {detailScope === 'DATE'
+                          ? 'Total belanja tanggal ini:'
+                          : 'Total seluruh hasil tampil:'}{' '}
                         <strong className="font-mono text-amber-800">
-                          {formatIDR(dailyBelanjaSummary.dayTotal)}
+                          {formatIDR(
+                            detailScope === 'DATE' && detailTypeFilter === 'BELANJA'
+                              ? dailyBelanjaSummary.dayTotal
+                              : detailTablesData.grandTotal
+                          )}
                         </strong>
                       </p>
                     </div>
@@ -690,7 +997,10 @@ export default function ExpenseMachineModal({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => shiftBelanjaDate(-1)}
+                      onClick={() => {
+                        setDetailScope('DATE');
+                        shiftBelanjaDate(-1);
+                      }}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold transition cursor-pointer"
                     >
                       <ChevronLeft size={14} /> Sebelumnya
@@ -700,23 +1010,32 @@ export default function ExpenseMachineModal({
                       max={todayStr}
                       value={selectedBelanjaDate}
                       onChange={(e) => {
-                        if (e.target.value) setSelectedBelanjaDate(e.target.value);
+                        if (e.target.value) {
+                          setDetailScope('DATE');
+                          setSelectedBelanjaDate(e.target.value);
+                        }
                       }}
-                      aria-label="Lompat ke tanggal belanja"
+                      aria-label="Lompat ke tanggal pengeluaran"
                       className="px-3 py-1.5 border border-stone-200 rounded-xl text-xs font-mono font-bold text-stone-800 bg-stone-50 focus:outline-none focus:ring-2 focus:ring-[#D4A373]"
                     />
                     <button
                       type="button"
                       disabled={selectedBelanjaDate >= todayStr}
-                      onClick={() => shiftBelanjaDate(1)}
+                      onClick={() => {
+                        setDetailScope('DATE');
+                        shiftBelanjaDate(1);
+                      }}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                     >
                       Berikutnya <ChevronRight size={14} />
                     </button>
-                    {!isViewingTodayBelanja && (
+                    {(!isViewingTodayBelanja || detailScope === 'ALL_DATES') && (
                       <button
                         type="button"
-                        onClick={() => setSelectedBelanjaDate(todayStr)}
+                        onClick={() => {
+                          setDetailScope('DATE');
+                          setSelectedBelanjaDate(todayStr);
+                        }}
                         className="px-3 py-1.5 rounded-xl bg-[#3C2A21] hover:bg-stone-800 text-white text-xs font-bold transition cursor-pointer"
                       >
                         Hari Ini
@@ -725,7 +1044,7 @@ export default function ExpenseMachineModal({
                     <button
                       type="button"
                       onClick={() => setShowBelanjaDetail(false)}
-                      aria-label="Tutup rincian belanja harian"
+                      aria-label="Tutup rincian pengeluaran"
                       className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition cursor-pointer"
                     >
                       <X size={16} />
@@ -733,8 +1052,128 @@ export default function ExpenseMachineModal({
                   </div>
                 </div>
 
+                {/* Search Bar + Cari Button & Scope Selector */}
+                <div className="flex flex-col md:flex-row gap-2.5 items-stretch md:items-center justify-between bg-stone-50/90 p-3 rounded-xl border border-stone-200/80">
+                  <div className="flex flex-1 items-center gap-2 min-w-0">
+                    <div className="relative flex-1 min-w-0">
+                      <Search
+                        size={15}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400 pointer-events-none"
+                      />
+                      <input
+                        type="text"
+                        value={detailSearchDraft}
+                        onChange={(e) => {
+                          setDetailSearchDraft(e.target.value);
+                          setDetailSearchQuery(e.target.value);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            setDetailSearchQuery(detailSearchDraft);
+                          }
+                        }}
+                        placeholder="Cari nama barang belanja, karyawan, token, air, wifi..."
+                        className="w-full pl-9 pr-8 py-2 border border-stone-200 rounded-xl text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#D4A373]"
+                      />
+                      {detailSearchDraft && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDetailSearchDraft('');
+                            setDetailSearchQuery('');
+                          }}
+                          title="Bersihkan pencarian"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDetailSearchQuery(detailSearchDraft)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#3C2A21] hover:bg-stone-800 text-white text-xs sm:text-sm font-bold transition cursor-pointer flex-shrink-0 shadow-2xs"
+                    >
+                      <Search size={14} />
+                      <span>Cari</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-stone-200 flex-shrink-0 self-start md:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => setDetailScope('DATE')}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                        detailScope === 'DATE'
+                          ? 'bg-[#D4A373] text-white shadow-2xs'
+                          : 'text-stone-600 hover:bg-stone-100'
+                      }`}
+                    >
+                      Per Tanggal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailScope('ALL_DATES')}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                        detailScope === 'ALL_DATES'
+                          ? 'bg-[#D4A373] text-white shadow-2xs'
+                          : 'text-stone-600 hover:bg-stone-100'
+                      }`}
+                    >
+                      Semua Tanggal
+                    </button>
+                  </div>
+                </div>
+
+                {/* Per-Jenis Filter Tabs */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setDetailTypeFilter('ALL')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      detailTypeFilter === 'ALL'
+                        ? 'bg-[#3C2A21] text-white border-[#3C2A21] shadow-2xs'
+                        : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                    }`}
+                  >
+                    Semua Jenis ({detailTablesData.totalRowsCount})
+                  </button>
+                  {detailTablesData.tables.map((tbl) => {
+                    const Icon = tbl.icon;
+                    const active = detailTypeFilter === tbl.category;
+                    return (
+                      <button
+                        key={tbl.category}
+                        type="button"
+                        onClick={() => setDetailTypeFilter(tbl.category)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          active
+                            ? 'bg-[#3C2A21] text-white border-[#3C2A21] shadow-2xs'
+                            : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                        }`}
+                      >
+                        <Icon
+                          size={13}
+                          className={active ? 'text-[#D4A373]' : 'text-stone-500'}
+                        />
+                        <span>{tbl.label}</span>
+                        <span
+                          className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                            active
+                              ? 'bg-white/20 text-white'
+                              : 'bg-stone-100 text-stone-500'
+                          }`}
+                        >
+                          {tbl.rows.length}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 {/* Quick Jump Chips for Recent Dates That Have Belanja Records */}
-                {dailyBelanjaSummary.recentDates.length > 0 && (
+                {detailScope === 'DATE' && dailyBelanjaSummary.recentDates.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mr-1">
                       Lompat cepat tanggal belanja:
@@ -760,61 +1199,127 @@ export default function ExpenseMachineModal({
                   </div>
                 )}
 
-                {/* Belanja Records for Selected Date */}
-                {dailyBelanjaSummary.dayEntries.length === 0 ? (
-                  <div className="py-5 text-center text-xs sm:text-sm text-stone-400 bg-stone-50/70 rounded-xl border border-dashed border-stone-200">
-                    Tidak ada pengeluaran belanja pada tanggal{' '}
-                    <strong className="text-stone-600">
-                      {formatDateIndo(selectedBelanjaDate)}
-                    </strong>
-                    .
-                  </div>
-                ) : (
-                  <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
-                    {dailyBelanjaSummary.dayEntries.map((entry) => (
-                      <div
-                        key={entry.id}
-                        className="p-3.5 rounded-xl bg-amber-50/40 border border-amber-200/70 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs sm:text-sm font-bold text-[#3C2A21]">
-                            {entry.description ||
-                              `Belanja (${entry.items?.length || 1} item)`}
-                          </span>
-                          <span className="text-xs sm:text-sm font-black font-mono text-amber-800">
-                            {formatIDR(entry.amount)}
-                          </span>
-                        </div>
+                {/* Per-Jenis Tables (Tabel Belanja, Tabel Gaji, Tabel Token, Tabel WiFi, Tabel Air/PDAM) */}
+                {(() => {
+                  const visibleTables =
+                    detailTypeFilter === 'ALL'
+                      ? detailTablesData.tables.filter((t) => t.rows.length > 0)
+                      : detailTablesData.tables.filter((t) => t.category === detailTypeFilter);
 
-                        {entry.items && entry.items.length > 0 && (
-                          <div className="pl-3 border-l-2 border-amber-300 space-y-1">
-                            {entry.items.map((item, idx) => (
-                              <div
-                                key={`${entry.id}-daily-${idx}`}
-                                className="flex items-center justify-between gap-3 text-xs text-stone-600"
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 flex-shrink-0" />
-                                  <span className="truncate font-medium text-stone-700">
-                                    {item.name}
-                                  </span>
-                                  {item.qty && (
-                                    <span className="text-[10px] font-mono bg-white border border-stone-200 text-stone-500 px-1.5 py-0.5 rounded">
-                                      {item.qty}
-                                    </span>
-                                  )}
-                                </div>
-                                <span className="font-mono font-semibold text-stone-700 flex-shrink-0">
-                                  {formatIDR(item.amount)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
+                  if (visibleTables.length === 0) {
+                    return (
+                      <div className="py-6 px-4 text-center text-xs sm:text-sm text-stone-400 bg-stone-50/70 rounded-xl border border-dashed border-stone-200 space-y-2.5">
+                        <p>
+                          {detailSearchQuery.trim()
+                            ? `Tidak ditemukan data pengeluaran dengan kata kunci "${detailSearchQuery}" ${
+                                detailScope === 'DATE'
+                                  ? `pada ${formatDateIndo(selectedBelanjaDate)}`
+                                  : ''
+                              }.`
+                            : `Tidak ada pengeluaran pada tanggal ${formatDateIndo(
+                                selectedBelanjaDate
+                              )}.`}
+                        </p>
+                        {detailTablesData.allDatesMatchCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setDetailScope('ALL_DATES')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#3C2A21] text-white text-xs font-bold hover:bg-stone-800 transition cursor-pointer"
+                          >
+                            <Search size={13} />
+                            Lihat {detailTablesData.allDatesMatchCount} hasil di Semua Tanggal
+                          </button>
                         )}
                       </div>
-                    ))}
-                  </div>
-                )}
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-4 max-h-80 overflow-y-auto pr-1">
+                      {visibleTables.map((tbl) => {
+                        const Icon = tbl.icon;
+                        return (
+                          <div
+                            key={tbl.category}
+                            className={`rounded-2xl border ${tbl.borderClass} overflow-hidden bg-white shadow-2xs`}
+                          >
+                            {/* Table Header Bar */}
+                            <div
+                              className={`px-4 py-2.5 ${tbl.headerBg} border-b ${tbl.borderClass} flex flex-wrap items-center justify-between gap-2`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <Icon size={15} className={tbl.accentText} />
+                                <h5 className={`text-xs sm:text-sm font-bold ${tbl.accentText}`}>
+                                  {tbl.tableTitle}
+                                </h5>
+                                <span className="px-2 py-0.5 rounded-full bg-white/80 text-stone-600 text-[10px] font-mono font-bold border border-black/5">
+                                  {tbl.rows.length} data
+                                </span>
+                              </div>
+                              <span
+                                className={`text-xs sm:text-sm font-black font-mono ${tbl.accentText}`}
+                              >
+                                Total: {formatIDR(tbl.subtotal)}
+                              </span>
+                            </div>
+
+                            {tbl.rows.length === 0 ? (
+                              <div className="py-4 px-4 text-center text-xs text-stone-400">
+                                Belum ada data pada {tbl.tableTitle.toLowerCase()}
+                                {detailSearchQuery.trim()
+                                  ? ` untuk pencarian "${detailSearchQuery}"`
+                                  : ''}
+                                .
+                              </div>
+                            ) : (
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left border-collapse text-xs">
+                                  <thead>
+                                    <tr className="bg-stone-50/80 border-b border-stone-100 text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                                      <th className="py-2 px-3.5 whitespace-nowrap">Tanggal</th>
+                                      <th className="py-2 px-3.5">{tbl.nameColLabel}</th>
+                                      <th className="py-2 px-3.5">{tbl.noteColLabel}</th>
+                                      <th className="py-2 px-3.5 text-right whitespace-nowrap">
+                                        Nominal
+                                      </th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-stone-100">
+                                    {tbl.rows.map((row) => (
+                                      <tr
+                                        key={row.rowKey}
+                                        className="hover:bg-stone-50/70 transition"
+                                      >
+                                        <td className="py-2.5 px-3.5 font-mono text-[11px] text-stone-500 whitespace-nowrap">
+                                          {formatDateIndo(row.date)}
+                                        </td>
+                                        <td className="py-2.5 px-3.5 font-semibold text-stone-800">
+                                          {row.name}
+                                        </td>
+                                        <td className="py-2.5 px-3.5 text-stone-500">
+                                          {row.note !== '-' ? (
+                                            <span className="inline-block px-2 py-0.5 rounded-md bg-stone-100 text-stone-600 text-[11px] font-mono">
+                                              {row.note}
+                                            </span>
+                                          ) : (
+                                            <span className="text-stone-300">-</span>
+                                          )}
+                                        </td>
+                                        <td className="py-2.5 px-3.5 text-right font-mono font-bold text-stone-800 whitespace-nowrap">
+                                          {formatIDR(row.amount)}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -1105,113 +1610,291 @@ export default function ExpenseMachineModal({
             </div>
           </form>
 
-          {/* Monthly Expense History List */}
-          <div className="bg-white rounded-2xl border border-stone-200/80 shadow-2xs overflow-hidden">
-            <div className="px-5 py-3.5 bg-stone-50 border-b border-stone-150 flex justify-between items-center">
-              <h4 className="font-serif text-sm font-bold text-stone-800">
-                Daftar Pengeluaran — {formatMonthLabel(selectedMonth)}
-              </h4>
-              <span className="text-xs font-mono font-bold text-stone-500">
-                {monthlySummary.monthExpenses.length} catatan
-              </span>
-            </div>
-
-            {monthlySummary.monthExpenses.length === 0 ? (
-              <div className="p-8 text-center text-stone-400 text-xs sm:text-sm">
-                Belum ada pengeluaran yang dicatat pada bulan {formatMonthLabel(selectedMonth)}.
+          {/* Always-Visible Searchable Per-Jenis Expense Tables */}
+          <div
+            id="expense-tables-section"
+            className="bg-white rounded-2xl border border-stone-200/80 shadow-2xs overflow-hidden"
+          >
+            <div className="px-5 py-4 bg-stone-50 border-b border-stone-200/80 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h4 className="font-serif text-sm sm:text-base font-bold text-[#3C2A21]">
+                    Tabel Pengeluaran Per Jenis —{' '}
+                    {historyScope === 'MONTH'
+                      ? formatMonthLabel(selectedMonth)
+                      : 'Semua Bulan'}
+                  </h4>
+                  <p className="text-[11px] text-stone-500">
+                    Dikelompokkan otomatis ke Tabel Belanja, Gaji Karyawan, Token Listrik, WiFi, &amp; Air (PDAM)
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-mono font-bold text-stone-600 bg-white px-2.5 py-1 rounded-lg border border-stone-200">
+                    {historyTablesData.totalRowsCount} item
+                  </span>
+                  <span className="text-xs font-mono font-black text-rose-700 bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200">
+                    {formatIDR(historyTablesData.grandTotal)}
+                  </span>
+                </div>
               </div>
-            ) : (
-              <div className="divide-y divide-stone-100 max-h-72 overflow-y-auto">
-                {monthlySummary.monthExpenses.map((exp) => {
-                  const meta =
-                    EXPENSE_CATEGORIES.find((c) => c.value === exp.category) ||
-                    EXPENSE_CATEGORIES[0];
-                  const Icon = meta.icon;
-                  const hasItems = exp.items && exp.items.length > 0;
-                  const isSalary = exp.category === 'GAJI_KARYAWAN';
 
+              {/* Search Input + Cari Button + Scope Toggle */}
+              <div className="flex flex-col md:flex-row gap-2.5 items-stretch md:items-center justify-between">
+                <div className="flex flex-1 items-center gap-2 min-w-0">
+                  <div className="relative flex-1 min-w-0">
+                    <Search
+                      size={15}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400 pointer-events-none"
+                    />
+                    <input
+                      type="text"
+                      value={historySearchDraft}
+                      onChange={(e) => {
+                        setHistorySearchDraft(e.target.value);
+                        setHistorySearchQuery(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          setHistorySearchQuery(historySearchDraft);
+                        }
+                      }}
+                      placeholder="Cari nama barang yang dibelanjakan, karyawan, token, air, wifi..."
+                      className="w-full pl-9 pr-8 py-2 border border-stone-200 rounded-xl text-xs sm:text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#D4A373]"
+                    />
+                    {historySearchDraft && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHistorySearchDraft('');
+                          setHistorySearchQuery('');
+                        }}
+                        title="Bersihkan pencarian"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHistorySearchQuery(historySearchDraft)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#3C2A21] hover:bg-stone-800 text-white text-xs sm:text-sm font-bold transition cursor-pointer flex-shrink-0 shadow-2xs"
+                  >
+                    <Search size={14} />
+                    <span>Cari</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-stone-200 flex-shrink-0 self-start md:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => setHistoryScope('MONTH')}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      historyScope === 'MONTH'
+                        ? 'bg-[#D4A373] text-white shadow-2xs'
+                        : 'text-stone-600 hover:bg-stone-100'
+                    }`}
+                  >
+                    Bulan Ini
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHistoryScope('ALL')}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      historyScope === 'ALL'
+                        ? 'bg-[#D4A373] text-white shadow-2xs'
+                        : 'text-stone-600 hover:bg-stone-100'
+                    }`}
+                  >
+                    Semua Tanggal
+                  </button>
+                </div>
+              </div>
+
+              {/* Per-Jenis Category Filter Tabs */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setHistoryTypeFilter('ALL')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    historyTypeFilter === 'ALL'
+                      ? 'bg-[#3C2A21] text-white border-[#3C2A21] shadow-2xs'
+                      : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  Semua Tabel ({historyTablesData.totalRowsCount})
+                </button>
+                {historyTablesData.tables.map((tbl) => {
+                  const Icon = tbl.icon;
+                  const active = historyTypeFilter === tbl.category;
                   return (
-                    <div
-                      key={exp.id}
-                      className="px-5 py-3.5 hover:bg-stone-50/70 transition space-y-2"
+                    <button
+                      key={tbl.category}
+                      type="button"
+                      onClick={() => setHistoryTypeFilter(tbl.category)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        active
+                          ? 'bg-[#3C2A21] text-white border-[#3C2A21] shadow-2xs'
+                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap ${meta.badgeClass}`}
-                          >
-                            <Icon size={12} />
-                            {meta.label}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="text-xs sm:text-sm font-semibold text-stone-800 truncate">
-                              {exp.description ||
-                                (hasItems
-                                  ? isSalary
-                                    ? `Gaji Karyawan (${exp.items!.length} orang)`
-                                    : `Belanja (${exp.items!.length} item)`
-                                  : meta.label)}
-                            </p>
-                            <span className="text-[11px] text-stone-400 font-mono">
-                              {formatDateIndo(exp.date)}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-3 flex-shrink-0">
-                          <span className="text-xs sm:text-sm font-bold font-mono text-rose-700">
-                            -{formatIDR(exp.amount)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(exp.id)}
-                            disabled={deletingId === exp.id}
-                            title="Hapus catatan pengeluaran"
-                            className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer disabled:opacity-40"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </div>
-
-                      {hasItems && (
-                        <div
-                          className={`ml-1 sm:ml-4 pl-3 border-l-2 space-y-1 ${
-                            isSalary ? 'border-sky-200/80' : 'border-amber-200/80'
-                          }`}
-                        >
-                          {exp.items!.map((item, idx) => (
-                            <div
-                              key={`${exp.id}-item-${idx}`}
-                              className="flex items-center justify-between gap-3 text-xs text-stone-600"
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                                    isSalary ? 'bg-sky-400' : 'bg-amber-400'
-                                  }`}
-                                />
-                                <span className="truncate font-medium text-stone-700">
-                                  {item.name}
-                                </span>
-                                {item.qty && (
-                                  <span className="text-[10px] font-mono bg-stone-100 text-stone-500 px-1.5 py-0.5 rounded">
-                                    {item.qty}
-                                  </span>
-                                )}
-                              </div>
-                              <span className="font-mono text-stone-700 font-semibold flex-shrink-0">
-                                {formatIDR(item.amount)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
+                      <Icon
+                        size={13}
+                        className={active ? 'text-[#D4A373]' : 'text-stone-500'}
+                      />
+                      <span>{tbl.label}</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : 'bg-stone-100 text-stone-500'
+                        }`}
+                      >
+                        {tbl.rows.length}
+                      </span>
+                    </button>
                   );
                 })}
               </div>
-            )}
+            </div>
+
+            <div className="p-4 sm:p-5">
+              {(() => {
+                const visibleTables =
+                  historyTypeFilter === 'ALL'
+                    ? historyTablesData.tables.filter((t) => t.rows.length > 0)
+                    : historyTablesData.tables.filter((t) => t.category === historyTypeFilter);
+
+                if (visibleTables.length === 0) {
+                  return (
+                    <div className="py-8 px-4 text-center text-stone-400 text-xs sm:text-sm space-y-2.5 bg-stone-50/60 rounded-2xl border border-dashed border-stone-200">
+                      <p>
+                        {historySearchQuery.trim()
+                          ? `Tidak ditemukan data dengan kata kunci "${historySearchQuery}" ${
+                              historyScope === 'MONTH'
+                                ? `pada ${formatMonthLabel(selectedMonth)}`
+                                : ''
+                            }.`
+                          : `Belum ada pengeluaran yang dicatat pada ${formatMonthLabel(
+                              selectedMonth
+                            )}.`}
+                      </p>
+                      {historyTablesData.allScopeMatchCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setHistoryScope('ALL')}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#3C2A21] text-white text-xs font-bold hover:bg-stone-800 transition cursor-pointer"
+                        >
+                          <Search size={13} />
+                          Lihat {historyTablesData.allScopeMatchCount} hasil di Semua Tanggal
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-4 max-h-96 overflow-y-auto pr-1">
+                    {visibleTables.map((tbl) => {
+                      const Icon = tbl.icon;
+                      return (
+                        <div
+                          key={tbl.category}
+                          className={`rounded-2xl border ${tbl.borderClass} overflow-hidden bg-white shadow-2xs`}
+                        >
+                          {/* Table Header Bar */}
+                          <div
+                            className={`px-4 py-2.5 ${tbl.headerBg} border-b ${tbl.borderClass} flex flex-wrap items-center justify-between gap-2`}
+                          >
+                            <div className="flex items-center gap-2">
+                              <Icon size={15} className={tbl.accentText} />
+                              <h5 className={`text-xs sm:text-sm font-bold ${tbl.accentText}`}>
+                                {tbl.tableTitle}
+                              </h5>
+                              <span className="px-2 py-0.5 rounded-full bg-white/85 text-stone-600 text-[10px] font-mono font-bold border border-black/5">
+                                {tbl.rows.length} data
+                              </span>
+                            </div>
+                            <span
+                              className={`text-xs sm:text-sm font-black font-mono ${tbl.accentText}`}
+                            >
+                              Total: {formatIDR(tbl.subtotal)}
+                            </span>
+                          </div>
+
+                          {tbl.rows.length === 0 ? (
+                            <div className="py-5 px-4 text-center text-xs text-stone-400">
+                              Belum ada data pada {tbl.tableTitle.toLowerCase()}
+                              {historySearchQuery.trim()
+                                ? ` untuk pencarian "${historySearchQuery}"`
+                                : ''}
+                              .
+                            </div>
+                          ) : (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left border-collapse text-xs">
+                                <thead>
+                                  <tr className="bg-stone-50/80 border-b border-stone-100 text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                                    <th className="py-2.5 px-3.5 whitespace-nowrap">Tanggal</th>
+                                    <th className="py-2.5 px-3.5">{tbl.nameColLabel}</th>
+                                    <th className="py-2.5 px-3.5">{tbl.noteColLabel}</th>
+                                    <th className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                                      Nominal
+                                    </th>
+                                    <th className="py-2.5 px-3 text-center whitespace-nowrap">
+                                      Hapus
+                                    </th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-stone-100">
+                                  {tbl.rows.map((row) => (
+                                    <tr
+                                      key={row.rowKey}
+                                      className="hover:bg-stone-50/70 transition"
+                                    >
+                                      <td className="py-2.5 px-3.5 font-mono text-[11px] text-stone-500 whitespace-nowrap">
+                                        {formatDateIndo(row.date)}
+                                      </td>
+                                      <td className="py-2.5 px-3.5 font-semibold text-stone-800">
+                                        {row.name}
+                                      </td>
+                                      <td className="py-2.5 px-3.5 text-stone-500">
+                                        {row.note !== '-' ? (
+                                          <span className="inline-block px-2 py-0.5 rounded-md bg-stone-100 text-stone-600 text-[11px] font-mono">
+                                            {row.note}
+                                          </span>
+                                        ) : (
+                                          <span className="text-stone-300">-</span>
+                                        )}
+                                      </td>
+                                      <td className="py-2.5 px-3.5 text-right font-mono font-bold text-rose-700 whitespace-nowrap">
+                                        -{formatIDR(row.amount)}
+                                      </td>
+                                      <td className="py-2.5 px-3 text-center">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDelete(row.expenseId)}
+                                          disabled={deletingId === row.expenseId}
+                                          title="Hapus catatan pengeluaran ini"
+                                          className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer disabled:opacity-40"
+                                        >
+                                          <Trash2 size={14} />
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
           </div>
         </div>
       </div>

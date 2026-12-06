@@ -71,9 +71,11 @@ export default function Dashboard({
     startOf7DaysAgo.setDate(today.getDate() - 7);
     startOf7DaysAgo.setHours(0, 0, 0, 0);
 
-    const startOf30DaysAgo = new Date(today);
-    startOf30DaysAgo.setDate(today.getDate() - 30);
-    startOf30DaysAgo.setHours(0, 0, 0, 0);
+    const currentMonthPrefix = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    const currentMonthName = today.toLocaleDateString('id-ID', {
+      month: 'long',
+      year: 'numeric',
+    });
 
     let omzetHariIni = 0;
     let omzetMingguIni = 0;
@@ -95,7 +97,7 @@ export default function Dashboard({
         omzetMingguIni += val;
         trxMingguIni += 1;
       }
-      if (tDate >= startOf30DaysAgo) {
+      if (txDateStr.startsWith(currentMonthPrefix)) {
         omzetBulanIni += val;
       }
     });
@@ -104,6 +106,7 @@ export default function Dashboard({
       todayRevenue: omzetHariIni,
       weeklyRevenue: omzetMingguIni,
       monthlyRevenue: omzetBulanIni,
+      currentMonthName,
       todayCount: trxHariIni,
       weeklyCount: trxMingguIni,
       transactionCount: transactions.length,
@@ -532,7 +535,9 @@ export default function Dashboard({
             <h3 className="text-2xl font-bold font-sans text-stone-800">
               {formatIDR(stats.monthlyRevenue)}
             </h3>
-            <span className="text-[11px] text-gray-400 block font-normal text-stone-500">Estimasi total bulanan berjalan</span>
+            <span className="text-[11px] block font-medium text-stone-500">
+              Periode {stats.currentMonthName}
+            </span>
           </div>
           <div className="bg-[#D4A373]/15 text-[#3C2A21] p-3 rounded-xl">
             <TrendingUp size={20} className="text-[#3C2A21]" />
