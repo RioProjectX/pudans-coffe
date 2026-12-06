@@ -69,6 +69,7 @@ export default function PendingOrders({ transactions, products, onConfirmPayment
 
   // Combined pay together / Group Pay states
   const [showCombineModal, setShowCombineModal] = useState(false);
+  const [combineSearchQuery, setCombineSearchQuery] = useState('');
   const [combineSelections, setCombineSelections] = useState<{ [txId: string]: { [productId: string]: number } }>({});
   const [combinePaymentMethod, setCombinePaymentMethod] = useState<PaymentMethod>('CASH');
   const [combineCashAmount, setCombineCashAmount] = useState<string>('');
@@ -239,6 +240,16 @@ export default function PendingOrders({ transactions, products, onConfirmPayment
       t.items.some(item => item.name.toLowerCase().includes(query))
     );
   }, [pendingTransactions, searchQuery]);
+
+  // Filter pending transactions inside Combine Pay modal by customer name or order ID
+  const filteredCombinePendingTransactions = useMemo(() => {
+    const q = combineSearchQuery.trim().toLowerCase();
+    if (!q) return pendingTransactions;
+    return pendingTransactions.filter((tx) => {
+      const custName = (tx.customerName || 'Walk-In').toLowerCase();
+      return custName.includes(q) || tx.id.toLowerCase().includes(q);
+    });
+  }, [pendingTransactions, combineSearchQuery]);
 
   // Computed values of selected items inside combine payment modal
   const combinedSelectedItemsAndTotal = useMemo(() => {
@@ -420,6 +431,7 @@ export default function PendingOrders({ transactions, products, onConfirmPayment
 
       // Clean up states
       setCombineSelections({});
+      setCombineSearchQuery('');
       setShowCombineModal(false);
       setCombineDoubleConfirm(false);
       setCombineCashAmount('');
@@ -570,6 +582,7 @@ export default function PendingOrders({ transactions, products, onConfirmPayment
                   });
                 });
                 setCombineSelections(initialSelections);
+                setCombineSearchQuery('');
                 setCombinePaymentMethod('CASH');
                 setCombineCashAmount('');
                 setCombineQrisStatus('WAITING');
@@ -1221,24 +1234,55 @@ export default function PendingOrders({ transactions, products, onConfirmPayment
           <div className="bg-white rounded-3xl w-full max-w-4xl overflow-hidden shadow-2xl border border-black/5 animate-scale-in relative flex flex-col max-h-[90vh]">
             
             {/* Header */}
-            <div className="px-6 py-4 bg-[#F5F2ED] border-b border-stone-200 flex justify-between items-center flex-shrink-0">
-              <div className="flex items-center gap-2">
-                <Users size={18} className="text-[#3c2a21]" />
-                <div>
-                  <h3 className="font-serif text-sm font-bold text-stone-800">Bayar Sekaligus (Split-Bill / Gabungan)</h3>
-                  <span className="text-[10px] text-stone-450 block">Pilih pesanan mandiri maupun beberapa menu milik teman untuk dibayar serentak</span>
+            <div className="px-6 py-4 bg-[#F5F2ED] border-b border-stone-200 flex flex-col gap-3 flex-shrink-0">
+              <div className="flex justify-between items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <Users size={18} className="text-[#3c2a21]" />
+                  <div>
+                    <h3 className="font-serif text-sm font-bold text-stone-800">Bayar Sekaligus (Split-Bill / Gabungan)</h3>
+                    <span className="text-[10px] text-stone-450 block">Pilih pesanan mandiri maupun beberapa menu milik teman untuk dibayar serentak</span>
+                  </div>
                 </div>
+                <button 
+                  onClick={() => {
+                    setShowCombineModal(false);
+                    setCombineSearchQuery('');
+                    setCombineSelections({});
+                  }}
+                  className="text-stone-450 hover:text-stone-700 bg-white/60 hover:bg-white p-1.5 rounded-full transition cursor-pointer"
+                  aria-label="Tutup"
+                >
+                  <X size={16} />
+                </button>
               </div>
-              <button 
-                onClick={() => {
-                  setShowCombineModal(false);
-                  setCombineSelections({});
-                }}
-                className="text-stone-450 hover:text-stone-700 bg-white/60 hover:bg-white p-1.5 rounded-full transition cursor-pointer"
-                aria-label="Tutup"
-              >
-                <X size={16} />
-              </button>
+
+              {/* Customer Search Input */}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="relative flex-1">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" size={14} />
+                  <input
+                    id="combine-customer-search"
+                    type="text"
+                    placeholder="Cari nama pelanggan atau nomor pesanan..."
+                    value={combineSearchQuery}
+                    onChange={(e) => setCombineSearchQuery(e.target.value)}
+                    className="w-full pl-9 pr-8 py-2 bg-white border border-stone-200 rounded-xl text-xs text-stone-800 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-[#D4A373]/30 focus:border-[#D4A373] transition"
+                  />
+                  {combineSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setCombineSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 p-0.5 rounded-full cursor-pointer"
+                      aria-label="Hapus pencarian"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+                <span className="text-[10px] font-mono font-bold text-stone-500 bg-white/80 border border-stone-200 px-2.5 py-1.5 rounded-xl whitespace-nowrap self-start sm:self-auto">
+                  {filteredCombinePendingTransactions.length} / {pendingTransactions.length} Pelanggan
+                </span>
+              </div>
             </div>
 
             {/* Split Content Body */}
@@ -1252,9 +1296,22 @@ export default function PendingOrders({ transactions, products, onConfirmPayment
                   <div className="p-8 text-center bg-white rounded-2xl border border-dashed border-stone-200 text-stone-400 text-xs font-semibold">
                     Tidak ada pesanan antrean saat ini.
                   </div>
+                ) : filteredCombinePendingTransactions.length === 0 ? (
+                  <div className="p-8 text-center bg-white rounded-2xl border border-dashed border-stone-200 space-y-2.5">
+                    <p className="text-stone-500 text-xs font-semibold">
+                      Pelanggan &ldquo;{combineSearchQuery}&rdquo; tidak ditemukan di antrean.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setCombineSearchQuery('')}
+                      className="text-[11px] font-bold text-[#3C2A21] bg-[#F5F2ED] hover:bg-stone-200 px-3 py-1.5 rounded-lg transition cursor-pointer"
+                    >
+                      Tampilkan Semua Pelanggan
+                    </button>
+                  </div>
                 ) : (
                   <div className="space-y-4">
-                    {pendingTransactions.map((tx) => {
+                    {filteredCombinePendingTransactions.map((tx) => {
                       // Check if ALL items in this transaction are fully selected
                       const isEntireTxSelected = tx.items.every(
                         item => (combineSelections[tx.id]?.[item.productId] || 0) === item.quantity

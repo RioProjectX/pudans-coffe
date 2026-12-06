@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { Transaction, Product, Expense } from '../types';
-import { TrendingUp, DollarSign, ShoppingBag, Award, Clock, ArrowUpRight, ArrowDownRight, Coffee, Utensils, AlertCircle, Trash2, RotateCcw, Calendar, Users, Trophy, Crown, Wallet, Lock, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { TrendingUp, DollarSign, ShoppingBag, Award, Clock, ArrowUpRight, ArrowDownRight, Coffee, Utensils, AlertCircle, Trash2, RotateCcw, Calendar, Users, Trophy, Crown, Wallet, Lock, ChevronLeft, ChevronRight, X, Search } from 'lucide-react';
 import ExpenseMachineModal from './ExpenseMachineModal';
 
 interface DashboardProps {
@@ -45,9 +45,22 @@ export default function Dashboard({
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   };
+  const getPreviousMonthPrefix = () => {
+    const now = new Date();
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+  };
   const currentMonthPrefix = getCurrentMonthPrefix();
+  const previousMonthPrefix = getPreviousMonthPrefix();
   const [showMonthlyRevenueModal, setShowMonthlyRevenueModal] = useState(false);
   const [selectedRevenueMonth, setSelectedRevenueMonth] = useState<string>(getCurrentMonthPrefix);
+
+  // Top menu monthly & date search modal state
+  const [showTopMenuModal, setShowTopMenuModal] = useState(false);
+  const [selectedTopMenu, setSelectedTopMenu] = useState<{ id: string; name: string; category: string } | null>(null);
+  const [menuFilterMode, setMenuFilterMode] = useState<'MONTH' | 'DATE'>('MONTH');
+  const [selectedMenuMonth, setSelectedMenuMonth] = useState<string>(getPreviousMonthPrefix);
+  const [selectedMenuDate, setSelectedMenuDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
 
   // Formatting helpers
   const formatIDR = (num: number) => {
@@ -344,6 +357,15 @@ export default function Dashboard({
     }
   };
 
+  const shiftMenuMonth = (deltaMonths: number) => {
+    const [y, m] = selectedMenuMonth.split('-').map(Number);
+    const d = new Date(y, (m || 1) - 1 + deltaMonths, 1);
+    const nextYm = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    if (nextYm <= currentMonthPrefix) {
+      setSelectedMenuMonth(nextYm);
+    }
+  };
+
   // 3. Analytics Chart: Sales Trend (Dynamic range based on selected period)
   const chartData = useMemo(() => {
     const today = new Date();
@@ -460,15 +482,27 @@ export default function Dashboard({
   }, [chartData]);
 
 
-  // 4. Menu Terlaris (Top Selling Items)
+  // 4. Menu Terlaris (Top Selling Items - Strictly Current Month)
   const topItems = useMemo(() => {
     const itemMap: Record<string, { product: Product; qty: number; revenue: number }> = {};
-    
+
     transactions.forEach(t => {
       if (t.paymentStatus === 'Belum Bayar' || t.paymentStatus === 'Belum Dibayar') return;
+      const txDateStr = t.transaction_date || t.timestamp.split('T')[0];
+      if (!txDateStr.startsWith(currentMonthPrefix)) return;
+
       t.items.forEach(item => {
-        const prod = products.find(p => p.id === item.productId);
-        if (!prod) return;
+        const key = item.productId || item.name;
+        const matchedProd = products.find(p => p.id === item.productId);
+        const prod: Product = matchedProd || {
+          id: key,
+          name: item.name,
+          category: item.category || 'KOPI',
+          price: item.price,
+          description: '',
+          image: '',
+          isAvailable: true,
+        };
         if (!itemMap[prod.id]) {
           itemMap[prod.id] = { product: prod, qty: 0, revenue: 0 };
         }
@@ -479,8 +513,174 @@ export default function Dashboard({
 
     return Object.values(itemMap)
       .sort((a, b) => b.qty - a.qty)
-      .slice(0, 5); // top 5
-  }, [transactions, products]);
+      .slice(0, 5); // top 5 current month
+  }, [transactions, products, currentMonthPrefix]);
+
+  // 4a. Detailed Menu Sales Report (per month & per specific date)
+  const menuSalesReport = useMemo(() => {
+    const formatMonthFull = (ym: string) => {
+      try {
+        const [y, m] = ym.split('-').map(Number);
+        return new Date(y, (m || 1) - 1, 1).toLocaleDateString('id-ID', {
+          month: 'long',
+          year: 'numeric',
+        });
+      } catch {
+        return ym;
+      }
+    };
+
+    const formatMonthShort = (ym: string) => {
+      try {
+        const [y, m] = ym.split('-').map(Number);
+        return new Date(y, (m || 1) - 1, 1).toLocaleDateString('id-ID', {
+          month: 'short',
+          year: 'numeric',
+        });
+      } catch {
+        return ym;
+      }
+    };
+
+    const monthMenuBuckets = new Map<string, { ym: string; qty: number; revenue: number; txCount: number }>();
+    const ensureMonthBucket = (ym: string) => {
+      if (!monthMenuBuckets.has(ym)) {
+        monthMenuBuckets.set(ym, { ym, qty: 0, revenue: 0, txCount: 0 });
+      }
+      return monthMenuBuckets.get(ym)!;
+    };
+
+    ensureMonthBucket(currentMonthPrefix);
+    ensureMonthBucket(previousMonthPrefix);
+    if (selectedMenuMonth) ensureMonthBucket(selectedMenuMonth);
+
+    const dailyMenuMap = new Map<string, { date: string; qty: number; revenue: number; txCount: number }>();
+    const periodMenusMap = new Map<string, { id: string; name: string; category: string; qty: number; revenue: number }>();
+
+    let exactDateQty = 0;
+    let exactDateRevenue = 0;
+    let exactDateTxCount = 0;
+
+    transactions.forEach((t) => {
+      if (t.paymentStatus === 'Belum Bayar' || t.paymentStatus === 'Belum Dibayar') return;
+      const txDateStr = t.transaction_date || t.timestamp.split('T')[0];
+      const ym = txDateStr.slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(ym)) return;
+
+      ensureMonthBucket(ym);
+
+      const isMatchingPeriod =
+        menuFilterMode === 'MONTH' ? ym === selectedMenuMonth : txDateStr === selectedMenuDate;
+
+      let matchedSelectedMenuInTx = false;
+      let matchedSelectedDateInTx = false;
+
+      t.items.forEach((item) => {
+        const itemId = item.productId || item.name;
+        const itemCategory = item.category || 'KOPI';
+        const lineRevenue = item.quantity * item.price;
+
+        if (isMatchingPeriod) {
+          if (!periodMenusMap.has(itemId)) {
+            periodMenusMap.set(itemId, {
+              id: itemId,
+              name: item.name,
+              category: itemCategory,
+              qty: 0,
+              revenue: 0,
+            });
+          }
+          const entry = periodMenusMap.get(itemId)!;
+          entry.qty += item.quantity;
+          entry.revenue += lineRevenue;
+        }
+
+        const isSelectedMenu =
+          selectedTopMenu !== null &&
+          (itemId === selectedTopMenu.id ||
+            item.name.toLowerCase() === selectedTopMenu.name.toLowerCase());
+
+        if (isSelectedMenu) {
+          const mBucket = ensureMonthBucket(ym);
+          mBucket.qty += item.quantity;
+          mBucket.revenue += lineRevenue;
+          if (!matchedSelectedMenuInTx) {
+            mBucket.txCount += 1;
+            matchedSelectedMenuInTx = true;
+          }
+
+          if (ym === selectedMenuMonth) {
+            if (!dailyMenuMap.has(txDateStr)) {
+              dailyMenuMap.set(txDateStr, { date: txDateStr, qty: 0, revenue: 0, txCount: 0 });
+            }
+            const dEntry = dailyMenuMap.get(txDateStr)!;
+            dEntry.qty += item.quantity;
+            dEntry.revenue += lineRevenue;
+            if (!matchedSelectedDateInTx) {
+              dEntry.txCount += 1;
+              matchedSelectedDateInTx = true;
+            }
+          }
+
+          if (txDateStr === selectedMenuDate) {
+            exactDateQty += item.quantity;
+            exactDateRevenue += lineRevenue;
+          }
+        }
+      });
+
+      if (matchedSelectedMenuInTx && txDateStr === selectedMenuDate) {
+        exactDateTxCount += 1;
+      }
+    });
+
+    const monthlyHistory = Array.from(monthMenuBuckets.values())
+      .sort((a, b) => b.ym.localeCompare(a.ym))
+      .map((b) => ({
+        ...b,
+        label: formatMonthFull(b.ym),
+        shortLabel: formatMonthShort(b.ym),
+      }));
+
+    const activeMonthSummary = monthMenuBuckets.get(selectedMenuMonth) || {
+      ym: selectedMenuMonth,
+      qty: 0,
+      revenue: 0,
+      txCount: 0,
+    };
+
+    const currentMonthSummary = monthMenuBuckets.get(currentMonthPrefix) || {
+      ym: currentMonthPrefix,
+      qty: 0,
+      revenue: 0,
+      txCount: 0,
+    };
+
+    const previousMonthSummary = monthMenuBuckets.get(previousMonthPrefix) || {
+      ym: previousMonthPrefix,
+      qty: 0,
+      revenue: 0,
+      txCount: 0,
+    };
+
+    const dailyList = Array.from(dailyMenuMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+    const periodMenus = Array.from(periodMenusMap.values()).sort((a, b) => b.qty - a.qty || b.revenue - a.revenue);
+
+    return {
+      monthlyHistory,
+      selectedMonthLabel: formatMonthFull(selectedMenuMonth),
+      activeMonthSummary,
+      currentMonthSummary,
+      previousMonthSummary,
+      dailyList,
+      exactDateStats: {
+        qty: exactDateQty,
+        revenue: exactDateRevenue,
+        txCount: exactDateTxCount,
+      },
+      periodMenus,
+    };
+  }, [transactions, selectedTopMenu, menuFilterMode, selectedMenuMonth, selectedMenuDate, currentMonthPrefix, previousMonthPrefix]);
 
   // 4b. Top 3 Customers who order most frequently
   const topCustomers = useMemo(() => {
@@ -947,42 +1147,90 @@ export default function Dashboard({
       {/* Grid below: Menu Terlaris and Latest Transactions */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         
-        {/* Menu Terlaris Card */}
+        {/* Menu Terlaris Card (Monthly Only + Clickable for Past Months & Date Search) */}
         <div className="min-w-0 bg-white p-5 rounded-2xl border border-black/5 shadow-sm flex flex-col">
-          <div className="mb-4">
-            <h3 className="font-serif text-lg font-bold text-stone-800 flex items-center gap-2">
-              <Award className="text-amber-500 fill-amber-100" size={20} /> 5 Menu Terlaris (Top-Seller)
-            </h3>
-            <p className="text-xs text-[#8E8D8A]">Berdasarkan volume kuantitas penjualan terhitung</p>
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="font-serif text-lg font-bold text-stone-800 flex items-center gap-2">
+                <Award className="text-amber-500 fill-amber-100" size={20} /> 5 Menu Terlaris Bulan Ini
+              </h3>
+              <p className="text-xs text-[#8E8D8A]">
+                Periode {stats.currentMonthName} • Klik menu untuk cek bulan lalu atau cari tanggal
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedTopMenu(
+                  topItems[0]
+                    ? {
+                        id: topItems[0].product.id,
+                        name: topItems[0].product.name,
+                        category: topItems[0].product.category,
+                      }
+                    : null
+                );
+                setMenuFilterMode('MONTH');
+                setSelectedMenuMonth(previousMonthPrefix);
+                setShowTopMenuModal(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF7F2] hover:bg-[#3C2A21] text-[#3C2A21] hover:text-white border border-[#D4A373]/30 text-[11px] font-bold transition cursor-pointer"
+            >
+              <Calendar size={13} /> Cek Bulan Lalu / Tanggal
+            </button>
           </div>
 
           {topItems.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center py-10 text-center text-[#8E8D8A]">
               <Utensils size={36} className="mb-2 opacity-50" />
-              <p className="text-sm font-medium">Belum ada transaksi</p>
-              <p className="text-xs max-w-xs">Lakukan pesanan di Kasir untuk melihat peringkat menu terlaris.</p>
+              <p className="text-sm font-medium">Belum ada menu laku bulan {stats.currentMonthName}</p>
+              <p className="text-xs max-w-xs mt-1">
+                Lakukan pesanan di Kasir atau klik tombol di atas untuk melihat penjualan menu bulan lalu &amp; cari tanggal.
+              </p>
             </div>
           ) : (
             <div className="divide-y divide-stone-100 flex-1">
               {topItems.map((item, idx) => (
-                <div key={item.product.id} className="flex justify-between items-center py-3">
-                  <div className="flex items-center gap-3">
-                    <span className={`w-6 h-6 flex items-center justify-center rounded-full text-xs font-bold text-white
+                <button
+                  key={item.product.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedTopMenu({
+                      id: item.product.id,
+                      name: item.product.name,
+                      category: item.product.category,
+                    });
+                    setMenuFilterMode('MONTH');
+                    setSelectedMenuMonth(previousMonthPrefix);
+                    setShowTopMenuModal(true);
+                  }}
+                  title="Klik untuk melihat penjualan menu ini di bulan lalu atau tanggal tertentu"
+                  className="w-full flex justify-between items-center py-3 px-2 -mx-2 rounded-xl hover:bg-[#FAF7F2] transition text-left cursor-pointer group"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className={`w-6 h-6 flex-shrink-0 flex items-center justify-center rounded-full text-xs font-bold text-white
                       ${idx === 0 ? 'bg-[#D4A373]' : idx === 1 ? 'bg-stone-500' : idx === 2 ? 'bg-[#3C2A21]' : 'bg-stone-300'}`}>
                       {idx + 1}
                     </span>
-                    <div>
-                      <h4 className="text-sm font-semibold text-stone-800 leading-tight">{item.product.name}</h4>
-                      <span className="text-[11px] text-stone-500 bg-[#F5F2ED] px-2 py-0.5 rounded-full font-medium border border-black/5">
-                        {categoryLabel(item.product.category)}
-                      </span>
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-semibold text-stone-800 group-hover:text-[#3C2A21] leading-tight truncate">
+                        {item.product.name}
+                      </h4>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <span className="text-[11px] text-stone-500 bg-[#F5F2ED] px-2 py-0.5 rounded-full font-medium border border-black/5">
+                          {categoryLabel(item.product.category)}
+                        </span>
+                        <span className="text-[10px] font-semibold text-[#D4A373] opacity-80 group-hover:opacity-100">
+                          Cek bulan lalu ➔
+                        </span>
+                      </div>
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right flex-shrink-0 pl-2">
                     <span className="block text-xs font-bold text-stone-800 font-mono">{item.qty} Terjual</span>
                     <span className="text-[11px] text-stone-500 block font-mono">{formatIDR(item.revenue)}</span>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -1500,6 +1748,432 @@ export default function Dashboard({
               <button
                 type="button"
                 onClick={() => setShowMonthlyRevenueModal(false)}
+                className="w-full py-2.5 bg-[#3C2A21] hover:bg-stone-900 text-white font-bold text-xs rounded-xl cursor-pointer transition shadow-sm"
+              >
+                Kembali ke Dashboard
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TOP MENU MONTHLY HISTORY & DATE SEARCH MODAL */}
+      {showTopMenuModal && (
+        <div className="fixed inset-0 bg-stone-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in overflow-y-auto">
+          <div className="bg-white rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl border border-black/5 flex flex-col max-h-[90vh] animate-scale-in">
+            {/* Modal Header */}
+            <div className="bg-[#3C2A21] text-white px-6 py-4 flex justify-between items-center flex-shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#D4A373]/25 border border-[#D4A373]/30 flex items-center justify-center text-[#D4A373] flex-shrink-0">
+                  <Award size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-serif text-base font-bold text-[#FBF9F6] truncate">
+                    {selectedTopMenu ? `Riwayat Terjual: ${selectedTopMenu.name}` : 'Rekap Penjualan Menu'}
+                  </h3>
+                  <p className="text-[11px] text-stone-300 truncate">
+                    Cek jumlah menu terjual bulan lalu, bulan sebelumnya, atau cari berdasarkan tanggal
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTopMenuModal(false)}
+                aria-label="Tutup Rekap Penjualan Menu"
+                className="p-2 hover:bg-white/10 rounded-full text-stone-300 hover:text-white transition cursor-pointer flex-shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Filter Mode Switcher & Controls */}
+            <div className="px-6 py-4 bg-[#FAF7F2] border-b border-stone-200 flex-shrink-0 space-y-3">
+              {/* Mode Tabs: Per Bulan vs Cari Tanggal + Menu Selector */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="inline-flex bg-stone-200/70 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setMenuFilterMode('MONTH')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                      menuFilterMode === 'MONTH'
+                        ? 'bg-[#3C2A21] text-white shadow-xs'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    <Calendar size={13} /> Per Bulan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMenuFilterMode('DATE')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                      menuFilterMode === 'DATE'
+                        ? 'bg-[#3C2A21] text-white shadow-xs'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    <Search size={13} /> Cari Tanggal
+                  </button>
+                </div>
+
+                {/* Switch inspected menu */}
+                <select
+                  value={selectedTopMenu?.id || ''}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    if (!id) {
+                      setSelectedTopMenu(null);
+                      return;
+                    }
+                    const found =
+                      products.find((p) => p.id === id) ||
+                      menuSalesReport.periodMenus.find((m) => m.id === id);
+                    if (found) {
+                      setSelectedTopMenu({
+                        id: found.id,
+                        name: found.name,
+                        category: found.category,
+                      });
+                    }
+                  }}
+                  aria-label="Pilih Menu"
+                  className="px-3 py-1.5 border border-stone-200 rounded-xl text-xs font-bold text-stone-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#D4A373] max-w-[230px]"
+                >
+                  <option value="">Semua Menu (Peringkat)</option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {menuFilterMode === 'MONTH' ? (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => shiftMenuMonth(-1)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 text-xs font-bold transition cursor-pointer"
+                      >
+                        <ChevronLeft size={14} /> Bulan Lalu
+                      </button>
+                      <input
+                        type="month"
+                        max={currentMonthPrefix}
+                        value={selectedMenuMonth}
+                        onChange={(e) => {
+                          if (e.target.value) setSelectedMenuMonth(e.target.value);
+                        }}
+                        aria-label="Pilih Bulan Penjualan Menu"
+                        className="px-3 py-1.5 border border-stone-200 rounded-xl text-xs font-mono font-bold text-stone-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#D4A373]"
+                      />
+                      <button
+                        type="button"
+                        disabled={selectedMenuMonth >= currentMonthPrefix}
+                        onClick={() => shiftMenuMonth(1)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 text-xs font-bold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      >
+                        Berikutnya <ChevronRight size={14} />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {selectedMenuMonth !== previousMonthPrefix && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMenuMonth(previousMonthPrefix)}
+                          className="px-2.5 py-1.5 rounded-xl bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 text-[11px] font-bold transition cursor-pointer"
+                        >
+                          Bulan Lalu
+                        </button>
+                      )}
+                      {selectedMenuMonth !== currentMonthPrefix && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMenuMonth(currentMonthPrefix)}
+                          className="px-2.5 py-1.5 rounded-xl bg-[#D4A373] hover:bg-[#C29262] text-white text-[11px] font-bold transition cursor-pointer"
+                        >
+                          Bulan Ini
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Quick Month Chips */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    {menuSalesReport.monthlyHistory.map((m) => {
+                      const active = m.ym === selectedMenuMonth;
+                      return (
+                        <button
+                          key={m.ym}
+                          type="button"
+                          onClick={() => setSelectedMenuMonth(m.ym)}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border whitespace-nowrap transition cursor-pointer flex-shrink-0 ${
+                            active
+                              ? 'bg-[#3C2A21] text-white border-[#3C2A21] shadow-2xs'
+                              : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                          }`}
+                        >
+                          <span>{m.shortLabel}</span>
+                          {selectedTopMenu && (
+                            <span
+                              className={`ml-1.5 font-mono ${
+                                active ? 'text-[#D4A373]' : 'text-stone-500'
+                              }`}
+                            >
+                              • {m.qty}x
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                    <div className="relative flex-1 max-w-xs">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" size={14} />
+                      <input
+                        id="top-menu-date-search"
+                        type="date"
+                        value={selectedMenuDate}
+                        onChange={(e) => {
+                          if (e.target.value) setSelectedMenuDate(e.target.value);
+                        }}
+                        aria-label="Cari Tanggal Penjualan Menu"
+                        className="w-full pl-9 pr-3 py-1.5 border border-stone-200 rounded-xl text-xs font-mono font-bold text-stone-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#D4A373]"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMenuDate(new Date().toISOString().split('T')[0])}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      Hari Ini
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const yest = new Date();
+                        yest.setDate(yest.getDate() - 1);
+                        setSelectedMenuDate(yest.toISOString().split('T')[0]);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      Kemarin
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Body Content */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              {/* Highlight Summary for Selected Menu */}
+              {selectedTopMenu && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                      {menuFilterMode === 'MONTH' ? (
+                        <>
+                          Periode:{' '}
+                          <strong className="text-[#3C2A21]">{menuSalesReport.selectedMonthLabel}</strong>
+                        </>
+                      ) : (
+                        <>
+                          Tanggal:{' '}
+                          <strong className="text-[#3C2A21]">
+                            {formatDateLabel(selectedMenuDate + 'T12:00:00')} ({selectedMenuDate})
+                          </strong>
+                        </>
+                      )}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#F5F2ED] text-[#3C2A21] border border-black/5 text-[10px] font-bold">
+                      {categoryLabel(selectedTopMenu.category)}
+                    </span>
+                  </div>
+
+                  {menuFilterMode === 'MONTH' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="bg-[#FAF7F2] p-4 rounded-2xl border border-[#D4A373]/25 space-y-1">
+                        <span className="text-[10px] text-[#3C2A21]/70 font-bold uppercase tracking-wider block">
+                          Terjual ({menuSalesReport.selectedMonthLabel})
+                        </span>
+                        <span className="text-xl font-black font-mono text-[#3C2A21] block">
+                          {menuSalesReport.activeMonthSummary.qty} Porsi/Item
+                        </span>
+                        <span className="text-[10px] text-stone-500 font-mono block">
+                          {formatIDR(menuSalesReport.activeMonthSummary.revenue)}
+                        </span>
+                      </div>
+
+                      <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200/70 space-y-1">
+                        <span className="text-[10px] text-stone-500 font-bold uppercase tracking-wider block">
+                          Bulan Ini
+                        </span>
+                        <span className="text-lg font-black font-mono text-stone-800 block">
+                          {menuSalesReport.currentMonthSummary.qty} Terjual
+                        </span>
+                        <span className="text-[10px] text-stone-400 font-mono block">
+                          {formatIDR(menuSalesReport.currentMonthSummary.revenue)}
+                        </span>
+                      </div>
+
+                      <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200/70 space-y-1">
+                        <span className="text-[10px] text-stone-500 font-bold uppercase tracking-wider block">
+                          Bulan Lalu
+                        </span>
+                        <span className="text-lg font-black font-mono text-amber-700 block">
+                          {menuSalesReport.previousMonthSummary.qty} Terjual
+                        </span>
+                        <span className="text-[10px] text-stone-400 font-mono block">
+                          {formatIDR(menuSalesReport.previousMonthSummary.revenue)}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="bg-[#FAF7F2] p-4 rounded-2xl border border-[#D4A373]/25 space-y-1">
+                        <span className="text-[10px] text-[#3C2A21]/70 font-bold uppercase tracking-wider block">
+                          Terjual Tanggal Ini
+                        </span>
+                        <span className="text-xl font-black font-mono text-[#3C2A21] block">
+                          {menuSalesReport.exactDateStats.qty} Terjual
+                        </span>
+                      </div>
+                      <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200/70 space-y-1">
+                        <span className="text-[10px] text-stone-500 font-bold uppercase tracking-wider block">
+                          Total Penjualan Menu
+                        </span>
+                        <span className="text-lg font-black font-mono text-stone-800 block">
+                          {formatIDR(menuSalesReport.exactDateStats.revenue)}
+                        </span>
+                      </div>
+                      <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200/70 space-y-1">
+                        <span className="text-[10px] text-stone-500 font-bold uppercase tracking-wider block">
+                          Transaksi Memesan
+                        </span>
+                        <span className="text-lg font-black font-mono text-stone-800 block">
+                          {menuSalesReport.exactDateStats.txCount}x
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Daily breakdown inside selected month for the chosen menu */}
+                  {menuFilterMode === 'MONTH' && (
+                    <div className="space-y-2">
+                      <h4 className="text-[11px] uppercase font-bold text-stone-500 tracking-wider">
+                        Rincian Tanggal Terjual — {selectedTopMenu.name} ({menuSalesReport.selectedMonthLabel})
+                      </h4>
+                      {menuSalesReport.dailyList.length === 0 ? (
+                        <div className="py-6 text-center text-stone-400 text-xs bg-stone-50 rounded-2xl border border-dashed border-stone-200">
+                          {selectedTopMenu.name} belum terjual pada bulan {menuSalesReport.selectedMonthLabel}.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-stone-100 rounded-2xl border border-stone-200/80 overflow-hidden max-h-48 overflow-y-auto">
+                          {menuSalesReport.dailyList.map((d) => (
+                            <button
+                              key={d.date}
+                              type="button"
+                              onClick={() => {
+                                setSelectedMenuDate(d.date);
+                                setMenuFilterMode('DATE');
+                              }}
+                              className="w-full px-4 py-2.5 flex items-center justify-between text-xs hover:bg-stone-50 transition text-left cursor-pointer"
+                            >
+                              <div>
+                                <span className="font-semibold text-stone-800 block">
+                                  {formatDateLabel(d.date + 'T12:00:00')}
+                                </span>
+                                <span className="text-[10px] font-mono text-stone-400">
+                                  {d.date} • {d.txCount} transaksi
+                                </span>
+                              </div>
+                              <div className="text-right font-mono">
+                                <span className="font-bold text-[#3C2A21] block">{d.qty} Terjual</span>
+                                <span className="text-[10px] text-stone-400 block">{formatIDR(d.revenue)}</span>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Ranking of All Menus Sold in Selected Month or Searched Date */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-[11px] uppercase font-bold text-stone-500 tracking-wider">
+                    {menuFilterMode === 'MONTH'
+                      ? `Semua Menu Terjual — ${menuSalesReport.selectedMonthLabel}`
+                      : `Semua Menu Terjual Tanggal ${selectedMenuDate}`}
+                  </h4>
+                  <span className="text-[11px] font-mono text-stone-400">
+                    {menuSalesReport.periodMenus.length} menu laku
+                  </span>
+                </div>
+
+                {menuSalesReport.periodMenus.length === 0 ? (
+                  <div className="py-8 text-center text-stone-400 text-xs bg-stone-50 rounded-2xl border border-dashed border-stone-200">
+                    Tidak ada menu terjual pada {menuFilterMode === 'MONTH' ? `bulan ${menuSalesReport.selectedMonthLabel}` : `tanggal ${selectedMenuDate}`}.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-stone-100 rounded-2xl border border-stone-200/80 overflow-hidden max-h-60 overflow-y-auto">
+                    {menuSalesReport.periodMenus.map((m, idx) => {
+                      const isSelected =
+                        selectedTopMenu &&
+                        (m.id === selectedTopMenu.id ||
+                          m.name.toLowerCase() === selectedTopMenu.name.toLowerCase());
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedTopMenu({
+                              id: m.id,
+                              name: m.name,
+                              category: m.category,
+                            })
+                          }
+                          className={`w-full px-4 py-2.5 flex items-center justify-between text-xs text-left transition cursor-pointer ${
+                            isSelected ? 'bg-amber-50/80 font-bold' : 'bg-white hover:bg-stone-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="w-5 h-5 rounded-full bg-[#F5F2ED] text-[#3C2A21] text-[10px] font-mono font-bold flex items-center justify-center flex-shrink-0">
+                              {idx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <span className="text-stone-800 block truncate">{m.name}</span>
+                              <span className="text-[10px] text-stone-400 block">
+                                {categoryLabel(m.category)}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-right font-mono flex-shrink-0 pl-2">
+                            <span className="font-bold text-[#3C2A21] block">{m.qty} Terjual</span>
+                            <span className="text-[10px] text-stone-400 block">{formatIDR(m.revenue)}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 bg-stone-50 border-t border-stone-150 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowTopMenuModal(false)}
                 className="w-full py-2.5 bg-[#3C2A21] hover:bg-stone-900 text-white font-bold text-xs rounded-xl cursor-pointer transition shadow-sm"
               >
                 Kembali ke Dashboard
