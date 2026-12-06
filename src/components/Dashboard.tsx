@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { Transaction, Product, Expense } from '../types';
-import { TrendingUp, DollarSign, ShoppingBag, Award, Clock, ArrowUpRight, ArrowDownRight, Coffee, Utensils, AlertCircle, Trash2, RotateCcw, Calendar, Users, Trophy, Crown, Wallet, Lock } from 'lucide-react';
+import { TrendingUp, DollarSign, ShoppingBag, Award, Clock, ArrowUpRight, ArrowDownRight, Coffee, Utensils, AlertCircle, Trash2, RotateCcw, Calendar, Users, Trophy, Crown, Wallet, Lock, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import ExpenseMachineModal from './ExpenseMachineModal';
 
 interface DashboardProps {
@@ -39,6 +39,15 @@ export default function Dashboard({
   const [showTrxFilterModal, setShowTrxFilterModal] = useState(false);
   const [filterPeriod, setFilterPeriod] = useState<'TODAY' | 'YESTERDAY' | 'CUSTOM'>('TODAY');
   const [customFilterDate, setCustomFilterDate] = useState(() => new Date().toISOString().split('T')[0]);
+
+  // Monthly revenue history inspector modal state
+  const getCurrentMonthPrefix = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  };
+  const currentMonthPrefix = getCurrentMonthPrefix();
+  const [showMonthlyRevenueModal, setShowMonthlyRevenueModal] = useState(false);
+  const [selectedRevenueMonth, setSelectedRevenueMonth] = useState<string>(getCurrentMonthPrefix);
 
   // Formatting helpers
   const formatIDR = (num: number) => {
@@ -212,6 +221,128 @@ export default function Dashboard({
       items: itemsList
     };
   }, [transactions, filterPeriod, customFilterDate]);
+
+  // Monthly revenue archive & breakdown for current + previous months
+  const monthlyRevenueReport = useMemo(() => {
+    const monthBuckets = new Map<
+      string,
+      {
+        ym: string;
+        totalOmzet: number;
+        txCount: number;
+        cashTotal: number;
+        cashCount: number;
+        qrisTotal: number;
+        qrisCount: number;
+      }
+    >();
+
+    const ensureBucket = (ym: string) => {
+      if (!monthBuckets.has(ym)) {
+        monthBuckets.set(ym, {
+          ym,
+          totalOmzet: 0,
+          txCount: 0,
+          cashTotal: 0,
+          cashCount: 0,
+          qrisTotal: 0,
+          qrisCount: 0,
+        });
+      }
+      return monthBuckets.get(ym)!;
+    };
+
+    ensureBucket(currentMonthPrefix);
+
+    const dailyMap = new Map<string, { date: string; total: number; count: number }>();
+
+    transactions.forEach((t) => {
+      if (t.paymentStatus === 'Belum Bayar' || t.paymentStatus === 'Belum Dibayar') return;
+      const txDateStr = t.transaction_date || t.timestamp.split('T')[0];
+      const ym = txDateStr.slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(ym)) return;
+
+      const bucket = ensureBucket(ym);
+      bucket.totalOmzet += t.total;
+      bucket.txCount += 1;
+      if (t.paymentMethod === 'QRIS') {
+        bucket.qrisTotal += t.total;
+        bucket.qrisCount += 1;
+      } else {
+        bucket.cashTotal += t.total;
+        bucket.cashCount += 1;
+      }
+
+      if (ym === selectedRevenueMonth) {
+        if (!dailyMap.has(txDateStr)) {
+          dailyMap.set(txDateStr, { date: txDateStr, total: 0, count: 0 });
+        }
+        const dayEntry = dailyMap.get(txDateStr)!;
+        dayEntry.total += t.total;
+        dayEntry.count += 1;
+      }
+    });
+
+    const formatMonthFull = (ym: string) => {
+      try {
+        const [y, m] = ym.split('-').map(Number);
+        return new Date(y, (m || 1) - 1, 1).toLocaleDateString('id-ID', {
+          month: 'long',
+          year: 'numeric',
+        });
+      } catch {
+        return ym;
+      }
+    };
+
+    const formatMonthShort = (ym: string) => {
+      try {
+        const [y, m] = ym.split('-').map(Number);
+        return new Date(y, (m || 1) - 1, 1).toLocaleDateString('id-ID', {
+          month: 'short',
+          year: 'numeric',
+        });
+      } catch {
+        return ym;
+      }
+    };
+
+    const allMonths = Array.from(monthBuckets.values())
+      .sort((a, b) => b.ym.localeCompare(a.ym))
+      .map((b) => ({
+        ...b,
+        label: formatMonthFull(b.ym),
+        shortLabel: formatMonthShort(b.ym),
+      }));
+
+    const activeMonthData = monthBuckets.get(selectedRevenueMonth) || {
+      ym: selectedRevenueMonth,
+      totalOmzet: 0,
+      txCount: 0,
+      cashTotal: 0,
+      cashCount: 0,
+      qrisTotal: 0,
+      qrisCount: 0,
+    };
+
+    const dailyList = Array.from(dailyMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+
+    return {
+      allMonths,
+      selectedLabel: formatMonthFull(selectedRevenueMonth),
+      activeMonthData,
+      dailyList,
+    };
+  }, [transactions, selectedRevenueMonth, currentMonthPrefix]);
+
+  const shiftRevenueMonth = (deltaMonths: number) => {
+    const [y, m] = selectedRevenueMonth.split('-').map(Number);
+    const d = new Date(y, (m || 1) - 1 + deltaMonths, 1);
+    const nextYm = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    if (nextYm <= currentMonthPrefix) {
+      setSelectedRevenueMonth(nextYm);
+    }
+  };
 
   // 3. Analytics Chart: Sales Trend (Dynamic range based on selected period)
   const chartData = useMemo(() => {
@@ -528,19 +659,38 @@ export default function Dashboard({
           </div>
         </div>
 
-        {/* Monthly revenue */}
-        <div className="bg-white p-5 rounded-2xl border border-black/5 shadow-sm transition hover:shadow-md flex items-start justify-between">
+        {/* Monthly revenue (Clickable to inspect previous months) */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            setSelectedRevenueMonth(currentMonthPrefix);
+            setShowMonthlyRevenueModal(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setSelectedRevenueMonth(currentMonthPrefix);
+              setShowMonthlyRevenueModal(true);
+            }
+          }}
+          title="Klik untuk melihat omzet bulan-bulan sebelumnya"
+          className="bg-white p-5 rounded-2xl border border-black/5 shadow-sm transition hover:shadow-md hover:border-[#D4A373]/40 hover:scale-[1.01] active:scale-[0.99] flex items-start justify-between cursor-pointer group focus:outline-none"
+        >
           <div className="space-y-2">
-            <p className="text-gray-400 text-xs font-medium uppercase tracking-wider">Omzet Bulan Ini</p>
+            <p className="text-gray-400 text-xs font-medium uppercase tracking-wider group-hover:text-[#D4A373] transition">
+              Omzet Bulan Ini
+            </p>
             <h3 className="text-2xl font-bold font-sans text-stone-800">
               {formatIDR(stats.monthlyRevenue)}
             </h3>
             <span className="text-[11px] block font-medium text-stone-500">
-              Periode {stats.currentMonthName}
+              Periode {stats.currentMonthName} •{' '}
+              <span className="text-[#D4A373] font-semibold">Cek bulan lalu ➔</span>
             </span>
           </div>
-          <div className="bg-[#D4A373]/15 text-[#3C2A21] p-3 rounded-xl">
-            <TrendingUp size={20} className="text-[#3C2A21]" />
+          <div className="bg-[#D4A373]/15 text-[#3C2A21] p-3 rounded-xl group-hover:bg-[#3C2A21] group-hover:text-white transition duration-250">
+            <TrendingUp size={20} />
           </div>
         </div>
 
@@ -1112,6 +1262,244 @@ export default function Dashboard({
               <button
                 type="button"
                 onClick={() => setShowTrxFilterModal(false)}
+                className="w-full py-2.5 bg-[#3C2A21] hover:bg-stone-900 text-white font-bold text-xs rounded-xl cursor-pointer transition shadow-sm"
+              >
+                Kembali ke Dashboard
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MONTHLY REVENUE ARCHIVE & PREVIOUS MONTHS MODAL */}
+      {showMonthlyRevenueModal && (
+        <div className="fixed inset-0 bg-stone-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 animate-fade-in overflow-y-auto">
+          <div className="bg-white rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl border border-black/5 flex flex-col max-h-[88vh] animate-scale-in">
+            {/* Modal Header */}
+            <div className="bg-[#3C2A21] text-white px-6 py-4 flex justify-between items-center flex-shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#D4A373]/25 border border-[#D4A373]/30 flex items-center justify-center text-[#D4A373]">
+                  <TrendingUp size={18} />
+                </div>
+                <div>
+                  <h3 className="font-serif text-base font-bold text-[#FBF9F6]">
+                    Rekap Omzet Bulanan
+                  </h3>
+                  <p className="text-[11px] text-stone-300">
+                    Lihat &amp; bandingkan pendapatan omzet bulan-bulan sebelumnya
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMonthlyRevenueModal(false)}
+                aria-label="Tutup Rekap Omzet Bulanan"
+                className="p-2 hover:bg-white/10 rounded-full text-stone-300 hover:text-white transition cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Month Picker & Navigation Controls */}
+            <div className="px-6 py-4 bg-[#FAF7F2] border-b border-stone-200 flex-shrink-0 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => shiftRevenueMonth(-1)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 text-xs font-bold transition cursor-pointer"
+                  >
+                    <ChevronLeft size={14} /> Bulan Lalu
+                  </button>
+                  <input
+                    type="month"
+                    max={currentMonthPrefix}
+                    value={selectedRevenueMonth}
+                    onChange={(e) => {
+                      if (e.target.value) setSelectedRevenueMonth(e.target.value);
+                    }}
+                    aria-label="Pilih Bulan Omzet"
+                    className="px-3 py-1.5 border border-stone-200 rounded-xl text-xs font-mono font-bold text-stone-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#D4A373]"
+                  />
+                  <button
+                    type="button"
+                    disabled={selectedRevenueMonth >= currentMonthPrefix}
+                    onClick={() => shiftRevenueMonth(1)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 text-xs font-bold transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    Berikutnya <ChevronRight size={14} />
+                  </button>
+                </div>
+
+                {selectedRevenueMonth !== currentMonthPrefix && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRevenueMonth(currentMonthPrefix)}
+                    className="px-3 py-1.5 rounded-xl bg-[#D4A373] hover:bg-[#C29262] text-white text-xs font-bold transition cursor-pointer"
+                  >
+                    Bulan Ini
+                  </button>
+                )}
+              </div>
+
+              {/* Quick Month History Chips */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                {monthlyRevenueReport.allMonths.map((m) => {
+                  const active = m.ym === selectedRevenueMonth;
+                  return (
+                    <button
+                      key={m.ym}
+                      type="button"
+                      onClick={() => setSelectedRevenueMonth(m.ym)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border whitespace-nowrap transition cursor-pointer flex-shrink-0 ${
+                        active
+                          ? 'bg-[#3C2A21] text-white border-[#3C2A21] shadow-2xs'
+                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      <span>{m.shortLabel}</span>
+                      <span
+                        className={`ml-1.5 font-mono ${
+                          active ? 'text-[#D4A373]' : 'text-stone-500'
+                        }`}
+                      >
+                        • {formatIDR(m.totalOmzet)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Selected Month Detail Body */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-stone-500">
+                  Periode Dipilih:{' '}
+                  <strong className="text-[#3C2A21]">
+                    {monthlyRevenueReport.selectedLabel}
+                  </strong>
+                </span>
+                {selectedRevenueMonth === currentMonthPrefix && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                    Bulan Berjalan
+                  </span>
+                )}
+              </div>
+
+              {/* Summary Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="bg-[#FAF7F2] p-4 rounded-2xl border border-[#D4A373]/25 space-y-1">
+                  <span className="text-[10px] text-[#3C2A21]/70 font-bold uppercase tracking-wider block">
+                    Total Omzet
+                  </span>
+                  <span className="text-lg font-black font-mono text-[#3C2A21] block">
+                    {formatIDR(monthlyRevenueReport.activeMonthData.totalOmzet)}
+                  </span>
+                </div>
+
+                <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200/70 space-y-1">
+                  <span className="text-[10px] text-stone-500 font-bold uppercase tracking-wider block">
+                    Tunai (Cash)
+                  </span>
+                  <span className="text-base font-black font-mono text-emerald-700 block">
+                    {formatIDR(monthlyRevenueReport.activeMonthData.cashTotal)}
+                  </span>
+                  <span className="text-[10px] text-stone-400 font-mono">
+                    {monthlyRevenueReport.activeMonthData.cashCount} transaksi
+                  </span>
+                </div>
+
+                <div className="bg-stone-50 p-4 rounded-2xl border border-stone-200/70 space-y-1">
+                  <span className="text-[10px] text-stone-500 font-bold uppercase tracking-wider block">
+                    QRIS Digital
+                  </span>
+                  <span className="text-base font-black font-mono text-sky-700 block">
+                    {formatIDR(monthlyRevenueReport.activeMonthData.qrisTotal)}
+                  </span>
+                  <span className="text-[10px] text-stone-400 font-mono">
+                    {monthlyRevenueReport.activeMonthData.qrisCount} transaksi
+                  </span>
+                </div>
+              </div>
+
+              {/* Daily Revenue Breakdown inside Selected Month */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-[11px] uppercase font-bold text-stone-500 tracking-wider">
+                    Rincian Harian — {monthlyRevenueReport.selectedLabel}
+                  </h4>
+                  <span className="text-[11px] font-mono text-stone-400">
+                    {monthlyRevenueReport.activeMonthData.txCount} transaksi lunas
+                  </span>
+                </div>
+
+                {monthlyRevenueReport.dailyList.length === 0 ? (
+                  <div className="py-8 text-center text-stone-400 text-xs bg-stone-50 rounded-2xl border border-dashed border-stone-200">
+                    Belum ada transaksi lunas pada bulan {monthlyRevenueReport.selectedLabel}.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-stone-100 rounded-2xl border border-stone-200/80 overflow-hidden max-h-56 overflow-y-auto">
+                    {monthlyRevenueReport.dailyList.map((d) => (
+                      <div
+                        key={d.date}
+                        className="px-4 py-2.5 flex items-center justify-between text-xs hover:bg-stone-50/80 transition"
+                      >
+                        <div>
+                          <span className="font-semibold text-stone-800 block">
+                            {formatDateLabel(d.date + 'T12:00:00')}
+                          </span>
+                          <span className="text-[10px] font-mono text-stone-400">
+                            {d.count} transaksi lunas
+                          </span>
+                        </div>
+                        <span className="font-mono font-bold text-[#3C2A21]">
+                          {formatIDR(d.total)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* All Months Summary Table */}
+              <div className="space-y-2">
+                <h4 className="text-[11px] uppercase font-bold text-stone-500 tracking-wider">
+                  Ringkasan Seluruh Bulan Tercatat
+                </h4>
+                <div className="divide-y divide-stone-100 rounded-2xl border border-stone-200/80 overflow-hidden">
+                  {monthlyRevenueReport.allMonths.map((m) => {
+                    const active = m.ym === selectedRevenueMonth;
+                    return (
+                      <button
+                        key={m.ym}
+                        type="button"
+                        onClick={() => setSelectedRevenueMonth(m.ym)}
+                        className={`w-full px-4 py-2.5 flex items-center justify-between text-left text-xs transition cursor-pointer ${
+                          active ? 'bg-amber-50/70 font-bold' : 'bg-white hover:bg-stone-50'
+                        }`}
+                      >
+                        <div>
+                          <span className="text-stone-800 block">{m.label}</span>
+                          <span className="text-[10px] font-mono text-stone-400">
+                            {m.txCount} transaksi lunas
+                          </span>
+                        </div>
+                        <span className="font-mono font-bold text-[#3C2A21]">
+                          {formatIDR(m.totalOmzet)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 bg-stone-50 border-t border-stone-150 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowMonthlyRevenueModal(false)}
                 className="w-full py-2.5 bg-[#3C2A21] hover:bg-stone-900 text-white font-bold text-xs rounded-xl cursor-pointer transition shadow-sm"
               >
                 Kembali ke Dashboard
