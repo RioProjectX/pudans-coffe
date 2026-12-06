@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { Transaction, PaymentMethod, Product, Category } from '../types';
-import { Clock, Search, CheckCircle, Check, X, AlertTriangle, Printer, Smartphone, DollarSign, ArrowRight, Plus, Minus, AlertCircle, Users, Scissors, ChefHat } from 'lucide-react';
+import { Clock, Search, CheckCircle, Check, X, AlertTriangle, Printer, Smartphone, DollarSign, ArrowRight, Plus, Minus, AlertCircle, Users, Scissors, ChefHat, Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import { doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import KitchenTicketModal from './KitchenTicketModal';
@@ -50,7 +50,17 @@ function sanitizeFirestoreData<T>(data: T): T {
 }
 
 export default function PendingOrders({ transactions, products, onConfirmPayment, onUpdateTransactionItems }: PendingOrdersProps) {
+  const getLocalDateStr = (d: Date = new Date()) => {
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  };
+
   const [searchQuery, setSearchQuery] = useState('');
+  const [showDateFilterBar, setShowDateFilterBar] = useState(false);
+  const [dateFilterMode, setDateFilterMode] = useState<'ALL' | 'CUSTOM'>('ALL');
+  const [selectedOrderDate, setSelectedOrderDate] = useState<string>(() => getLocalDateStr());
   const [txToConfirm, setTxToConfirm] = useState<Transaction | null>(null);
   const [kitchenTicketTx, setKitchenTicketTx] = useState<Transaction | null>(null);
   const [printedKitchenOrders, setPrintedKitchenOrders] = useState<{ [id: string]: boolean }>({});
@@ -230,16 +240,80 @@ export default function PendingOrders({ transactions, products, onConfirmPayment
     }
   }, [pendingTransactions]);
 
-  // Apply search query filter
+  const getTxDateKey = (tx: Transaction) => {
+    if (tx.transaction_date && /^\d{4}-\d{2}-\d{2}$/.test(tx.transaction_date)) {
+      return tx.transaction_date;
+    }
+    try {
+      return getLocalDateStr(new Date(tx.timestamp));
+    } catch {
+      return tx.timestamp.split('T')[0];
+    }
+  };
+
+  const formatShortDateChip = (dateStr: string) => {
+    try {
+      const [y, m, d] = dateStr.split('-').map(Number);
+      return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+      });
+    } catch {
+      return dateStr;
+    }
+  };
+
+  const formatFullDateLabel = (dateStr: string) => {
+    try {
+      const [y, m, d] = dateStr.split('-').map(Number);
+      return new Date(y, (m || 1) - 1, d || 1).toLocaleDateString('id-ID', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      });
+    } catch {
+      return dateStr;
+    }
+  };
+
+  const shiftOrderDate = (deltaDays: number) => {
+    const [y, m, d] = selectedOrderDate.split('-').map(Number);
+    const dt = new Date(y, (m || 1) - 1, (d || 1) + deltaDays);
+    setSelectedOrderDate(getLocalDateStr(dt));
+    setDateFilterMode('CUSTOM');
+  };
+
+  // Unique dates present in pending orders (newest first)
+  const pendingDateGroups = useMemo(() => {
+    const map = new Map<string, { date: string; count: number; total: number }>();
+    pendingTransactions.forEach((tx) => {
+      const key = getTxDateKey(tx);
+      if (!map.has(key)) {
+        map.set(key, { date: key, count: 0, total: 0 });
+      }
+      const entry = map.get(key)!;
+      entry.count += 1;
+      entry.total += tx.total;
+    });
+    return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
+  }, [pendingTransactions]);
+
+  // Apply date filter + search query filter
   const filteredPending = useMemo(() => {
-    if (!searchQuery.trim()) return pendingTransactions;
-    const query = searchQuery.toLowerCase();
-    return pendingTransactions.filter(t => 
-      t.id.toLowerCase().includes(query) || 
-      (t.customerName || '').toLowerCase().includes(query) ||
-      t.items.some(item => item.name.toLowerCase().includes(query))
-    );
-  }, [pendingTransactions, searchQuery]);
+    const query = searchQuery.trim().toLowerCase();
+    return pendingTransactions.filter((t) => {
+      if (dateFilterMode === 'CUSTOM' && getTxDateKey(t) !== selectedOrderDate) {
+        return false;
+      }
+      if (!query) return true;
+      return (
+        t.id.toLowerCase().includes(query) ||
+        (t.customerName || '').toLowerCase().includes(query) ||
+        t.items.some((item) => item.name.toLowerCase().includes(query))
+      );
+    });
+  }, [pendingTransactions, searchQuery, dateFilterMode, selectedOrderDate]);
 
   // Filter pending transactions inside Combine Pay modal by customer name or order ID
   const filteredCombinePendingTransactions = useMemo(() => {
@@ -557,56 +631,203 @@ export default function PendingOrders({ transactions, products, onConfirmPayment
       )}
 
       {/* Hero Header */}
-      <div className="bg-white border border-black/5 p-6 rounded-3xl shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="bg-rose-50 text-rose-600 border border-rose-100 text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider font-mono flex items-center gap-1.5">
-              <Clock size={11} className="animate-pulse" /> Belum Lunas: {pendingTransactions.length} Pesanan
-            </span>
+      <div className="bg-white border border-black/5 p-6 rounded-3xl shadow-sm space-y-4">
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="bg-rose-50 text-rose-600 border border-rose-100 text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider font-mono flex items-center gap-1.5">
+                <Clock size={11} className="animate-pulse" /> Belum Lunas: {pendingTransactions.length} Pesanan
+              </span>
+              {dateFilterMode === 'CUSTOM' && (
+                <span className="bg-[#FAF7F2] text-[#3C2A21] border border-[#D4A373]/40 text-[10px] px-2.5 py-1 rounded-full font-bold font-mono flex items-center gap-1.5">
+                  <Calendar size={11} className="text-[#D4A373]" />
+                  {formatShortDateChip(selectedOrderDate)}: {filteredPending.length} Pesanan
+                </span>
+              )}
+            </div>
+            <h2 className="text-xl font-serif font-bold text-stone-800">Daftar Tunggu Pesanan</h2>
+            <p className="text-xs text-stone-400">Kasir melakukan verifikasi pembayaran di sini untuk memvalidasi struk and memindahkan data transaksi.</p>
           </div>
-          <h2 className="text-xl font-serif font-bold text-stone-800">Daftar Tunggu Pesanan</h2>
-          <p className="text-xs text-stone-400">Kasir melakukan verifikasi pembayaran di sini untuk memvalidasi struk and memindahkan data transaksi.</p>
-        </div>
 
-        {/* Combined payment and Search input controls */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5 w-full md:w-auto">
-          {pendingTransactions.length > 0 && (
+          {/* Combined payment, Per-Date button, and Search input controls */}
+          <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2.5 w-full lg:w-auto">
             <button
+              id="pending-btn-by-date"
               type="button"
-              onClick={() => {
-                const initialSelections: typeof combineSelections = {};
-                pendingTransactions.forEach(t => {
-                  initialSelections[t.id] = {};
-                  t.items.forEach(i => {
-                    initialSelections[t.id][i.productId] = 0;
-                  });
-                });
-                setCombineSelections(initialSelections);
-                setCombineSearchQuery('');
-                setCombinePaymentMethod('CASH');
-                setCombineCashAmount('');
-                setCombineQrisStatus('WAITING');
-                setCombineDoubleConfirm(false);
-                setShowCombineModal(true);
-              }}
-              className="flex items-center justify-center gap-2 bg-[#D4A373] hover:bg-[#3C2A21] text-white px-4 py-2.5 rounded-xl text-xs font-bold transition duration-200 shadow-sm hover:shadow active:scale-98 cursor-pointer whitespace-nowrap"
+              onClick={() => setShowDateFilterBar((prev) => !prev)}
+              className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition duration-200 shadow-xs cursor-pointer whitespace-nowrap border ${
+                showDateFilterBar || dateFilterMode === 'CUSTOM'
+                  ? 'bg-[#3C2A21] text-white border-[#3C2A21]'
+                  : 'bg-[#FAF7F2] hover:bg-[#3C2A21] text-[#3C2A21] hover:text-white border-[#D4A373]/30'
+              }`}
             >
-              <Users size={14} className="text-stone-100" />
-              <span>💳 Bayarin kawan</span>
+              <Calendar size={14} />
+              <span>
+                {dateFilterMode === 'CUSTOM'
+                  ? `Tanggal: ${formatShortDateChip(selectedOrderDate)}`
+                  : 'Pesanan Per Tanggal'}
+              </span>
             </button>
-          )}
 
-          <div className="relative w-full sm:w-64">
-            <Search className="absolute left-3 top-2.5 text-stone-400" size={15} />
-            <input
-              type="text"
-              placeholder="Cari nomor pesanan atau pelanggan..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 border border-stone-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#D4A373] text-xs bg-white"
-            />
+            {pendingTransactions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const initialSelections: typeof combineSelections = {};
+                  pendingTransactions.forEach(t => {
+                    initialSelections[t.id] = {};
+                    t.items.forEach(i => {
+                      initialSelections[t.id][i.productId] = 0;
+                    });
+                  });
+                  setCombineSelections(initialSelections);
+                  setCombineSearchQuery('');
+                  setCombinePaymentMethod('CASH');
+                  setCombineCashAmount('');
+                  setCombineQrisStatus('WAITING');
+                  setCombineDoubleConfirm(false);
+                  setShowCombineModal(true);
+                }}
+                className="flex items-center justify-center gap-2 bg-[#D4A373] hover:bg-[#3C2A21] text-white px-4 py-2.5 rounded-xl text-xs font-bold transition duration-200 shadow-sm hover:shadow active:scale-98 cursor-pointer whitespace-nowrap"
+              >
+                <Users size={14} className="text-stone-100" />
+                <span>💳 Bayarin kawan</span>
+              </button>
+            )}
+
+            <div className="relative w-full sm:w-60">
+              <Search className="absolute left-3 top-2.5 text-stone-400" size={15} />
+              <input
+                type="text"
+                placeholder="Cari nomor pesanan atau pelanggan..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-9 pr-3 py-2 border border-stone-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#D4A373] text-xs bg-white"
+              />
+            </div>
           </div>
         </div>
+
+        {/* Expandable Per-Date Order Filter Bar */}
+        {showDateFilterBar && (
+          <div className="pt-4 border-t border-stone-100 space-y-3 animate-fade-in">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              {/* Quick Range Buttons */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setDateFilterMode('ALL')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    dateFilterMode === 'ALL'
+                      ? 'bg-[#3C2A21] text-white border-[#3C2A21]'
+                      : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  Semua Tanggal ({pendingTransactions.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedOrderDate(getLocalDateStr());
+                    setDateFilterMode('CUSTOM');
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    dateFilterMode === 'CUSTOM' && selectedOrderDate === getLocalDateStr()
+                      ? 'bg-[#3C2A21] text-white border-[#3C2A21]'
+                      : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  Hari Ini
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const yest = new Date();
+                    yest.setDate(yest.getDate() - 1);
+                    setSelectedOrderDate(getLocalDateStr(yest));
+                    setDateFilterMode('CUSTOM');
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    (() => {
+                      const yest = new Date();
+                      yest.setDate(yest.getDate() - 1);
+                      return dateFilterMode === 'CUSTOM' && selectedOrderDate === getLocalDateStr(yest);
+                    })()
+                      ? 'bg-[#3C2A21] text-white border-[#3C2A21]'
+                      : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  Kemarin
+                </button>
+              </div>
+
+              {/* Date Picker + Day Stepper */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => shiftOrderDate(-1)}
+                  title="Tanggal Sebelumnya"
+                  className="p-2 rounded-xl bg-stone-50 border border-stone-200 hover:bg-stone-100 text-stone-700 transition cursor-pointer"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <input
+                  id="pending-order-date-input"
+                  type="date"
+                  value={selectedOrderDate}
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      setSelectedOrderDate(e.target.value);
+                      setDateFilterMode('CUSTOM');
+                    }
+                  }}
+                  aria-label="Pilih Tanggal Pesanan"
+                  className="px-3 py-1.5 border border-stone-200 rounded-xl text-xs font-mono font-bold text-stone-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#D4A373]"
+                />
+                <button
+                  type="button"
+                  onClick={() => shiftOrderDate(1)}
+                  title="Tanggal Berikutnya"
+                  className="p-2 rounded-xl bg-stone-50 border border-stone-200 hover:bg-stone-100 text-stone-700 transition cursor-pointer"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+
+            {/* Available Pending Dates Chips */}
+            {pendingDateGroups.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mr-1 whitespace-nowrap">
+                  Tanggal Ada Antrean:
+                </span>
+                {pendingDateGroups.map((grp) => {
+                  const isActive = dateFilterMode === 'CUSTOM' && selectedOrderDate === grp.date;
+                  return (
+                    <button
+                      key={grp.date}
+                      type="button"
+                      onClick={() => {
+                        setSelectedOrderDate(grp.date);
+                        setDateFilterMode('CUSTOM');
+                      }}
+                      className={`px-3 py-1 rounded-xl text-[11px] font-bold border whitespace-nowrap transition cursor-pointer flex-shrink-0 ${
+                        isActive
+                          ? 'bg-[#D4A373] text-white border-[#D4A373] shadow-2xs'
+                          : 'bg-[#FAF7F2] text-stone-700 border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      <span>{formatShortDateChip(grp.date)}</span>
+                      <span className={`ml-1.5 font-mono ${isActive ? 'text-white' : 'text-stone-500'}`}>
+                        ({grp.count})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Main content view list */}
@@ -615,12 +836,27 @@ export default function PendingOrders({ transactions, products, onConfirmPayment
           <div className="bg-[#FAF7F2] p-5 rounded-full text-stone-300 mb-4 border border-stone-100">
             <CheckCircle size={36} className="text-[#D4A373]/70" />
           </div>
-          <h3 className="font-serif text-base font-bold text-stone-800">Semua Tagihan Beres</h3>
+          <h3 className="font-serif text-base font-bold text-stone-800">
+            {dateFilterMode === 'CUSTOM' && pendingTransactions.length > 0
+              ? `Tidak Ada Pesanan Tanggal ${formatShortDateChip(selectedOrderDate)}`
+              : 'Semua Tagihan Beres'}
+          </h3>
           <p className="text-xs text-stone-400 max-w-sm mt-1">
-            {pendingTransactions.length === 0 
-              ? 'Tidak ada pesanan tertunda dengan status "Belum Bayar" saat ini.' 
-              : 'Pencarian tidak cocok dengan pesanan tertunda.'}
+            {pendingTransactions.length === 0
+              ? 'Tidak ada pesanan tertunda dengan status "Belum Bayar" saat ini.'
+              : dateFilterMode === 'CUSTOM'
+                ? `Tidak ada pesanan tertunda pada ${formatFullDateLabel(selectedOrderDate)}.`
+                : 'Pencarian tidak cocok dengan pesanan tertunda.'}
           </p>
+          {pendingTransactions.length > 0 && dateFilterMode === 'CUSTOM' && (
+            <button
+              type="button"
+              onClick={() => setDateFilterMode('ALL')}
+              className="mt-4 px-4 py-2 rounded-xl bg-[#3C2A21] hover:bg-stone-900 text-white text-xs font-bold transition cursor-pointer"
+            >
+              Tampilkan Semua Tanggal
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
