@@ -158,6 +158,7 @@ export default function Catalog({ products, onAddProduct, onEditProduct, onDelet
             { label: 'Semua Kategori', value: 'ALL' },
             { label: 'Kopi', value: 'KOPI' },
             { label: 'Non-Kopi', value: 'NON_KOPI' },
+            { label: 'Teh', value: 'TEH' },
             { label: 'Makanan', value: 'MAKANAN' },
             { label: 'Cemilan', value: 'CEMILAN' },
             { label: 'Rokok', value: 'ROKOK' },
@@ -330,6 +331,7 @@ export default function Catalog({ products, onAddProduct, onEditProduct, onDelet
                   >
                     <option value="KOPI">☕ Kopi (Espresso Base / Signature)</option>
                     <option value="NON_KOPI">🍹 Non-Kopi &amp; Fresh Milk Tea</option>
+                    <option value="TEH">🍵 Teh</option>
                     <option value="MAKANAN">🍳 Makanan Utama (Nasi/Pasta/Sandwich)</option>
                     <option value="CEMILAN">🍰 Roti &amp; Kentang Goreng</option>
                     <option value="ROKOK">🚬 Rokok</option>

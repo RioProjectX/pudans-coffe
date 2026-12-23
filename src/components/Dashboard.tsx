@@ -727,7 +727,7 @@ export default function Dashboard({
 
   // 5. Category distribution
   const categorySplit = useMemo(() => {
-    const counts = { KOPI: 0, NON_KOPI: 0, MAKANAN: 0, CEMILAN: 0, ROKOK: 0, GAMES: 0 };
+    const counts = { KOPI: 0, NON_KOPI: 0, TEH: 0, MAKANAN: 0, CEMILAN: 0, ROKOK: 0, GAMES: 0 };
     let totalRev = 0;
     
     transactions.forEach(t => {
@@ -743,7 +743,8 @@ export default function Dashboard({
 
     return [
       { name: 'Kopi Espresso Base', value: counts.KOPI, color: '#3C2A21', percentage: totalRev > 0 ? Math.round((counts.KOPI / totalRev) * 100) : 0 },
-      { name: 'Non-Kopi & Teh', value: counts.NON_KOPI, color: '#D4A373', percentage: totalRev > 0 ? Math.round((counts.NON_KOPI / totalRev) * 100) : 0 },
+      { name: 'Non-Kopi', value: counts.NON_KOPI, color: '#D4A373', percentage: totalRev > 0 ? Math.round((counts.NON_KOPI / totalRev) * 100) : 0 },
+      { name: 'Teh', value: counts.TEH, color: '#10B981', percentage: totalRev > 0 ? Math.round((counts.TEH / totalRev) * 100) : 0 },
       { name: 'Makanan Utama', value: counts.MAKANAN, color: '#8E8D8A', percentage: totalRev > 0 ? Math.round((counts.MAKANAN / totalRev) * 100) : 0 },
       { name: 'Roti & Cemilan', value: counts.CEMILAN, color: '#EAE7E2', percentage: totalRev > 0 ? Math.round((counts.CEMILAN / totalRev) * 100) : 0 },
       { name: 'Rokok', value: counts.ROKOK, color: '#A8A29E', percentage: totalRev > 0 ? Math.round((counts.ROKOK / totalRev) * 100) : 0 },
@@ -756,6 +757,7 @@ export default function Dashboard({
     switch (cat) {
       case 'KOPI': return 'Kopi';
       case 'NON_KOPI': return 'Non-Kopi';
+      case 'TEH': return 'Teh';
       case 'MAKANAN': return 'Makanan';
       case 'CEMILAN': return 'Cemilan';
       case 'ROKOK': return 'Rokok';

@@ -1265,6 +1265,7 @@ export default function PendingOrders({ transactions, products, onConfirmPayment
                   { label: 'Semuan', value: 'ALL' },
                   { label: '☕ Kopi', value: 'KOPI' },
                   { label: '🍹 Non-Kopi', value: 'NON_KOPI' },
+                  { label: '🍵 Teh', value: 'TEH' },
                   { label: '🍳 Makanan', value: 'MAKANAN' },
                   { label: '🍰 Cemilan', value: 'CEMILAN' },
                   { label: '🚬 Rokok', value: 'ROKOK' },
